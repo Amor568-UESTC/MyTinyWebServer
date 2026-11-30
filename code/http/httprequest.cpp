@@ -89,14 +89,15 @@ bool DecodeFormPart(string_view encoded, string& decoded) {
 
 bool HttpRequest::ParseRequestLine_(const string& line)
 {
-    static const regex pattern("^([^ ]*) ([^ ]*) HTTP/([^ ]*)$");
+    static const regex pattern("^([^ ]+) ([^ ]+) HTTP/([^ ]+)$");
     smatch match;
     if (!regex_match(line, match, pattern)) {
         LOG_ERROR("RequestLine Error");
         return false;
     }
     method_ = match[1];
-    path_ = match[2];
+    target_ = match[2];
+    querySeparator_ = target_.find('?');
     version_ = match[3];
     state_ = HEADERS;
     return true;
@@ -117,30 +118,31 @@ bool HttpRequest::ParseHeader_(const string& line)
             return false;
         }
     }
-    if (key == "content-length" && header_.contains(key)) {
+    if (key == "content-length" && ranges::any_of(headers_, [](const HttpHeader& header) {
+            return header.name == "content-length";
+        })) {
         return false;
     }
-    if (key == "connection" && header_.contains(key)) {
-        header_[key] += "," + value;
-    } else {
-        header_[key] = move(value);
-    }
+    headers_.push_back({move(key), move(value)});
     return true;
 }
 
 bool HttpRequest::FinishHeadrs_()
 {
-    if (header_.contains("transfer-encoding")) {
-        return false;
-    }
     contentLength_ = 0;
-    const auto length = header_.find("content-length");
-    if (length == header_.end()) {
-        return true;
+    for (const auto& [name, value] : headers_) {
+        if (name == "transfer-encoding") {
+            return false;
+        }
+        if (name == "content-length") {
+            const auto end = value.data() + value.size();
+            const auto result = from_chars(value.data(), end, contentLength_);
+            if (result.ec != errc{} || result.ptr != end) {
+                return false;
+            }
+        }
     }
-    const string& text = length->second;
-    const auto result = from_chars(text.data(), text.data() + text.size(), contentLength_);
-    return result.ec == errc{} && result.ptr == text.data() + text.size();
+    return true;
 }
 
 bool HttpRequest::ParseBody_(const string& body)
@@ -186,11 +188,12 @@ bool HttpRequest::ParseFromUrlencoded_()
 void HttpRequest::Init()
 {
     method_.clear();
-    path_.clear();
+    target_.clear();
+    querySeparator_ = string::npos;
     version_.clear();
     body_.clear();
     state_ = REQUEST_LINE;
-    header_.clear();
+    headers_.clear();
     post_.clear();
     contentLength_ = 0;
 }
@@ -232,9 +235,15 @@ HttpRequest::ParseRes HttpRequest::parse(Buffer& buff)
     return ParseRes::Complete;
 }
 
-string HttpRequest::path() const { return path_; }
-string& HttpRequest::path() { return path_; }
-string HttpRequest::method() const { return method_; }
+string_view HttpRequest::path() const { return string_view(target_).substr(0, querySeparator_); }
+
+string_view HttpRequest::query() const {
+    if (querySeparator_ == string::npos) {
+        return {};
+    }
+    return string_view(target_).substr(querySeparator_ + 1);
+}
+
 string HttpRequest::version() const { return version_; }
 
 string HttpRequest::GetPost(const string& key) const
@@ -251,16 +260,27 @@ string HttpRequest::GetPost(const char* key) const
 
 bool HttpRequest::IsFormUrlencoded() const
 {
-    const auto type = header_.find("content-type");
-    return type != header_.end() &&
-        ToLowerAscii(TrimOWS(type->second.substr(0, type->second.find(';')))) ==
+    const auto type = find_if(headers_.rbegin(), headers_.rend(), [](const HttpHeader& header) {
+        return header.name == "content-type";
+    });
+    return type != headers_.rend() &&
+        ToLowerAscii(TrimOWS(type->value.substr(0, type->value.find(';')))) ==
             "application/x-www-form-urlencoded";
 }
 
 bool HttpRequest::IsKeepAlive() const
 {
-    const auto connection = header_.find("connection");
-    return version_ == "1.1" && connection != header_.end() &&
-        HasConnectionToken(connection->second, "keep-alive") &&
-        !HasConnectionToken(connection->second, "close");
+    if (version_ != "1.1") {
+        return false;
+    }
+    bool keepAlive = false;
+    for (const auto& [name, value] : headers_) {
+        if (name == "connection") {
+            if (HasConnectionToken(value, "close")) {
+                return false;
+            }
+            keepAlive = keepAlive || HasConnectionToken(value, "keep-alive");
+        }
+    }
+    return keepAlive;
 }

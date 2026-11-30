@@ -1,4 +1,5 @@
 #include "../module.h"
+#include "requestfixture.h"
 
 #include <exception>
 #include <iostream>
@@ -12,13 +13,17 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     try {
-        string body;
+        HandlerResult result;
         {
             const auto module = Module::Load(argv[1]);
-            body = module->Handle("/api/version");
+            result = module->Handle(ParsePluginRequest());
         }
-        //Module已经释放,正文仍由主程序持有
-        cout << body;
+        if (result.status != 200 || result.kind != HandlerResult::Kind::Text) {
+            cerr << "Unexpected status or response kind: " << result.status << '\n';
+            return 1;
+        }
+        //Module已经释放,响应仍由主程序持有
+        cout << result.body;
         return 0;
     } catch (const exception& error) {
         cerr << error.what() << '\n';

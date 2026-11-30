@@ -128,21 +128,23 @@ bool HttpConn::process()
 
     requestDone_ = true;
     const bool complete = res == HttpRequest::ParseRes::Complete;
+    const bool headOnly = request_.method() == "HEAD";
     const bool canContinue = !IsReadClose() || readBuff_.ReadableBytes() > 0;
     keepAlive_ = complete && request_.IsKeepAlive() && canContinue;
     
     if (!complete) {
         response_.Init(srcDir, "/400.html", false, 400);
-        response_.MakeResponse(writeBuff_);
+        response_.MakeResponse(writeBuff_, {}, {}, headOnly);
     } else {
         auto module = pluginManager_ ? pluginManager_->Snapshot() : nullptr;
         const RequestHandler handler(UserService::Verify, std::move(module));
         const auto result = handler.Handle(request_);
         if (result.kind == HandlerResult::Kind::Text) {
-            response_.MakeTextResponse(writeBuff_, result.body, result.contentType, keepAlive_, result.status);
+            response_.MakeTextResponse(writeBuff_, result.body, result.contentType, keepAlive_,
+                                       result.status, result.headers, headOnly);
         } else {
             response_.Init(srcDir, result.path, keepAlive_, result.status);
-            response_.MakeResponse(writeBuff_);
+            response_.MakeResponse(writeBuff_, result.contentType, result.headers, headOnly);
         }
     }
     iov_[0] = {}, iov_[1] = {}; //清空向量

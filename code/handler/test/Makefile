@@ -5,7 +5,8 @@ TEST_PROGRAM := $(BIN_DIR)/requesthandlerTest
 SERVICE_TEST_PROGRAM := $(BIN_DIR)/userserviceTest
 SOURCES := requesthandlerTest.cpp ../requesthandler.cpp ../../http/httprequest.cpp \
 	../../buffer/buffer.cpp ../../log/log.cpp ../../plugin/module.cpp
-HEADERS := $(wildcard ../*.h ../../http/httprequest.h ../../buffer/*.h ../../log/*.h ../../log/*.hpp ../../plugin/*.h)
+HEADERS := $(wildcard ../*.h ../../http/httprequest.h ../../http/httpmessage.h ../../buffer/*.h \
+	../../log/*.h ../../log/*.hpp ../../plugin/*.h)
 PLUGIN_FIXTURE_DIR := $(BIN_DIR)/plugin-fixtures
 PLUGIN_LIBRARIES := $(PLUGIN_FIXTURE_DIR)/versionTwo.so $(PLUGIN_FIXTURE_DIR)/handleFailure.so
 WRAPS := mysql_server_init mysql_init mysql_real_connect mysql_close mysql_thread_init mysql_thread_end \

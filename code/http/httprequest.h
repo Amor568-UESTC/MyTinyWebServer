@@ -1,9 +1,13 @@
 #pragma once
 
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #include "../buffer/buffer.h"
+#include "httpmessage.h"
 
 class HttpRequest
 {
@@ -35,10 +39,11 @@ private:
 
     PARSE_STATE state_;
     std::string method_;
-    std::string path_;
+    std::string target_;
+    std::size_t querySeparator_ = std::string::npos;
     std::string version_;
     std::string body_;
-    std::unordered_map<std::string, std::string> header_;
+    std::vector<HttpHeader> headers_;
     std::unordered_map<std::string, std::string> post_;
     std::size_t contentLength_ = 0;
 
@@ -55,11 +60,14 @@ public:
     };
     ParseRes parse(Buffer& buff);
 
-    std::string path() const;
-    std::string& path();
-    std::string method() const;
+    //解析完成后取得视图,在请求重置前有效,path和query保留原始编码
+    const std::string& target() const { return target_; }
+    std::string_view path() const;
+    std::string_view query() const;
+    const std::string& method() const { return method_; }
     std::string version() const;
     const std::string& body() const { return body_; }
+    std::span<const HttpHeader> headers() const { return headers_; }
     std::string GetPost(const std::string& key) const;
     std::string GetPost(const char* key) const;
     bool IsFormUrlencoded() const;

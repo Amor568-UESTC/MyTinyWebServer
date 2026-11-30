@@ -33,10 +33,19 @@ const unordered_map<std::string,std::string> HttpResponse::SUFFIX_TYPE=
 
 const unordered_map<int,std::string> HttpResponse::CODE_STATUS=
 {
-    {200,"OK"},
-    {400,"Bad Request"},
-    {403,"Forbidden"},
-    {404,"Not Found"},
+    {200, "OK"},
+    {201, "Created"},
+    {204, "No Content"},
+    {205, "Reset Content"},
+    {302, "Found"},
+    {303, "See Other"},
+    {304, "Not Modified"},
+    {400, "Bad Request"},
+    {401, "Unauthorized"},
+    {403, "Forbidden"},
+    {404, "Not Found"},
+    {405, "Method Not Allowed"},
+    {409, "Conflict"},
     {500, "Internal Server Error"},
 };
 
@@ -49,26 +58,41 @@ const unordered_map<int,std::string> HttpResponse::CODE_PATH=
 
 void HttpResponse::AddStateLine_(Buffer& buff)
 {
-    string status;
-    if(CODE_STATUS.count(code_))
-        status=CODE_STATUS.find(code_)->second;
-    else
-    {
-        code_=400;
-        status=CODE_STATUS.find(400)->second;
+    if (code_ < 200 || code_ > 599) {
+        code_ = 400;
     }
-    buff.Append("HTTP/1.1 "+to_string(code_)+" "+status+"\r\n");
+    const auto status = CODE_STATUS.find(code_);
+    //原因短语可省略,状态码后的空格仍需保留
+    buff.Append("HTTP/1.1 " + to_string(code_) + " ");
+    if (status != CODE_STATUS.end()) {
+        buff.Append(status->second);
+    }
+    buff.Append("\r\n");
 }
 
-void HttpResponse::AddHeader_(Buffer& buff, const string& contentType)
+void HttpResponse::AddHeader_(Buffer& buff, const string& contentType, span<const HttpHeader> headers)
 {
-    buff.Append("Connection: ");
-    if(isKeepAlive_)
-    {
-        buff.Append("keep-alive\r\n");
+    buff.Append(isKeepAlive_ ? "Connection: keep-alive\r\n" : "Connection: close\r\n");
+    if (!contentType.empty()) {
+        buff.Append("Content-type: " + contentType + "\r\n");
     }
-    else buff.Append("close\r\n");
-    buff.Append("Content-type: " + contentType + "\r\n");
+    for (const auto& [name, value] : headers) {
+        buff.Append(name + ": " + value + "\r\n");
+    }
+}
+
+void HttpResponse::EndHeaders_(Buffer& buff, size_t length) {
+    if (code_ != 204 && code_ != 304) {
+        buff.Append("Content-length: " + to_string(code_ == 205 ? 0 : length) + "\r\n");
+    }
+    buff.Append("\r\n");
+}
+
+void HttpResponse::AddTextBody_(Buffer& buff, const string& body, bool headOnly) {
+    EndHeaders_(buff, body.size());
+    if (!headOnly && !IsBodylessStatus(code_)) {
+        buff.Append(body);
+    }
 }
 
 int HttpResponse::OpenFile_() const {
@@ -101,6 +125,37 @@ int HttpResponse::OpenFile_() const {
     return fd;
 }
 
+int HttpResponse::OpenReadableFile_(int& errorCode) {
+    const int srcFd = OpenFile_();
+    if (srcFd < 0) {
+        switch (errno) {
+            case EXDEV:
+            case ELOOP:
+            case EACCES:
+            case EPERM:
+                errorCode = 403;
+                break;
+            case EINVAL:
+                errorCode = 400;
+                break;
+            default:
+                errorCode = 404;
+                break;
+        }
+        return -1;
+    }
+    if (fstat(srcFd, &mmFileStat_) < 0 || !S_ISREG(mmFileStat_.st_mode)) {
+        errorCode = 404;
+    } else if (!(mmFileStat_.st_mode & S_IROTH)) {
+        errorCode = 403;
+    } else {
+        return srcFd;
+    }
+    close(srcFd);
+    mmFileStat_ = {};
+    return -1;
+}
+
 bool HttpResponse::MapFile_(int srcFd) {
     if (mmFileStat_.st_size == 0) {
         close(srcFd);
@@ -119,13 +174,6 @@ bool HttpResponse::MapFile_(int srcFd) {
 
     mmFile_ = static_cast<char*>(mmRet);
     return true;
-}
-
-void HttpResponse::ErrorHtml_()
-{
-    if (CODE_PATH.count(code_)) {
-        path_ = CODE_PATH.find(code_)->second;
-    }
 }
 
 std::string HttpResponse::GetFileType_()
@@ -160,75 +208,65 @@ void HttpResponse::Init(const string& srcDir, const string& path, bool isKeepAli
     mmFileStat_ = {};
 }
 
-void HttpResponse::MakeResponse(Buffer& buff)
+void HttpResponse::MakeResponse(Buffer& buff, const string& contentType,
+                                span<const HttpHeader> headers, bool headOnly)
 {
-    const int requestedCode = code_;
-    int srcFd =OpenFile_();
-    if (srcFd < 0) {
-        switch (errno) {
-            case EXDEV: //尝试越出资源链接
-            case ELOOP: //包含符号链接
-            case EACCES:
-            case EPERM:
-                code_ = 403;
-                break;
-            case EINVAL:
-                code_ = 400;
-                break;
-            default:
-                code_ = 404;
-                break;
-        }
-    } else if (fstat(srcFd, &mmFileStat_) < 0 ||
-               !S_ISREG(mmFileStat_.st_mode)) {
-        code_ = 404;
-    } else if (!(mmFileStat_.st_mode & S_IROTH)) {
-        code_ = 403;
-    } else if (code_ == -1) {
-        code_ = 200;
+    if (IsBodylessStatus(code_)) {
+        AddStateLine_(buff);
+        AddHeader_(buff, contentType, headers);
+        EndHeaders_(buff, 0);
+        return;
     }
 
-    //错误页面缺失时仍保留业务已经确定的错误状态
-    if (requestedCode >= 400) {
-        code_ = requestedCode;
+    int fileError = 0;
+    int srcFd = OpenReadableFile_(fileError);
+    const bool requestedFileReady = srcFd >= 0;
+    if (requestedFileReady) {
+        if (code_ == -1) {
+            code_ = 200;
+        }
+    } else {
+        if (code_ < 400) {
+            code_ = fileError;
+        }
+        const auto errorPage = CODE_PATH.find(code_);
+        if (errorPage != CODE_PATH.end()) {
+            path_ = errorPage->second;
+            srcFd = OpenReadableFile_(fileError);
+        }
     }
 
-    //错误页面也通过OpenFile_()打开,不直接拼路径
-    if (CODE_PATH.count(code_)) {
-        if (srcFd >= 0) {
+    bool fileReady = srcFd >= 0;
+    const size_t length = fileReady ? FileLen() : 0;
+    if (fileReady) {
+        if (headOnly) {
+            //HEAD只需文件大小,无需映射供发送
             close(srcFd);
+            mmFileStat_ = {};
+        } else {
+            fileReady = MapFile_(srcFd);
         }
-        mmFileStat_ = {};
-        ErrorHtml_();
-        srcFd = OpenFile_();
-        if (srcFd >= 0 &&
-            (fstat(srcFd, &mmFileStat_) < 0 ||
-            !S_ISREG(mmFileStat_.st_mode) ||
-            !(mmFileStat_.st_mode & S_IROTH))) {
-            close(srcFd);
-            srcFd = -1;
-        }
-    }
-    // 在输出状态行之前完成映射，确保状态码与实际响应一致。
-    const bool fileReady = srcFd >= 0 && MapFile_(srcFd);
-    if (!fileReady) {
-        mmFile_ = nullptr;
-        mmFileStat_ = {};
     }
 
     AddStateLine_(buff);
-    AddHeader_(buff, code_ >= 400 && !mmFile_ ? "text/html; charset=utf-8" : GetFileType_());
-    if (fileReady) {
-        buff.Append("Content-length: " + to_string(FileLen()) + "\r\n\r\n");
-    } else {
-        ErrorContent(buff, code_ == 500 ? "File mapping failed!" : "File unavailable!");
+    if (!fileReady) {
+        AddHeader_(buff, "text/html; charset=utf-8", {});
+        ErrorContent(buff, code_ == 500 ? "File mapping failed!" : "File unavailable!", headOnly);
+        return;
     }
+    if (requestedFileReady) {
+        AddHeader_(buff, contentType.empty() ? GetFileType_() : contentType, headers);
+    } else {
+        AddHeader_(buff, GetFileType_(), {});
+    }
+    EndHeaders_(buff, length);
 }
 
 void HttpResponse::MakeTextResponse(Buffer& buff, const string& body, const string& contentType,
-                                    bool isKeepAlive, int code)
+                                    bool isKeepAlive, int code, span<const HttpHeader> headers, bool headOnly)
 {
-    if (contentType.empty() || any_of(contentType.begin(), contentType.end(), [](unsigned char c) {
+    if ((contentType.empty() && !IsBodylessStatus(code)) ||
+        any_of(contentType.begin(), contentType.end(), [](unsigned char c) {
             return c < 0x20 || c == 0x7f;
         })) {
         throw invalid_argument("Invalid response content type");
@@ -240,10 +278,8 @@ void HttpResponse::MakeTextResponse(Buffer& buff, const string& body, const stri
     code_ = code;
     isKeepAlive_ = isKeepAlive;
     AddStateLine_(buff);
-    AddHeader_(buff, contentType);
-    buff.Append("Content-length: " + to_string(body.size()) + "\r\n\r\n");
-    //正文复制到主程序缓冲区,发送时不再依赖业务结果对象
-    buff.Append(body);
+    AddHeader_(buff, contentType, headers);
+    AddTextBody_(buff, body, headOnly);
 }
 
 void HttpResponse::UnmapFile()
@@ -259,7 +295,7 @@ char* HttpResponse::File() { return mmFile_;}
 
 size_t HttpResponse::FileLen() const { return mmFileStat_.st_size;}
 
-void HttpResponse::ErrorContent(Buffer& buff,std::string message)
+void HttpResponse::ErrorContent(Buffer& buff, string message, bool headOnly)
 {
     string body;
     string status;
@@ -268,10 +304,9 @@ void HttpResponse::ErrorContent(Buffer& buff,std::string message)
     if(CODE_STATUS.count(code_))
         status=CODE_STATUS.find(code_)->second;
     else
-        status="Bad Request";
+        status="Error";
     body+=to_string(code_)+" : "+status+"\n";
     body+="<p>"+message+"</p>";
     body+="<hr><em>MyTinyWebServer</em></body></html>";
-    buff.Append("Content-length: "+to_string(body.size())+"\r\n\r\n");
-    buff.Append(body);
+    AddTextBody_(buff, body, headOnly);
 }

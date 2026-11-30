@@ -1,22 +1,27 @@
 # .so 运行时热更新
 
-日期:2026-11-01.
+最近同步于2026-11-30.
 
 当前已实现请求级模块快照、旧版本延迟释放、独立重载线程和 SIGHUP/signalfd 触发.默认只重载 plugin.path,服务器仍要求启动时 plugin.enabled = true.首次部署本轮主程序需要重新编译并重启一次;之后更新业务插件无需重启服务器.
 
 ## 1. 首次运行新版主程序
 
-沿用已有数据库环境变量和 TLS 配置,先停止旧版服务器.在项目根目录执行 make 编译本轮主程序.本机 config/server.toml 中先配置一个已编译的插件:
+当前宿主使用 ABI v2,加载 ABI v1 文件时会拒绝.沿用已有数据库环境变量和 TLS 配置,编译前为新插件选择一个尚未使用的版本标签.以下以 v3 为例.
+
+```bash
+make
+make -C plugins VERSION=v3
+```
+
+在本机 `config/server.toml` 中启用与新宿主匹配的插件.
 
 ```toml
 [plugin]
 enabled = true
-path = "../plugins/business.v1.so"
+path = "../plugins/business.v3.so"
 ```
 
-如果 v1 已存在,继续使用该文件.新部署且尚无此文件时,可以 `make -C plugins VERSION=v1` 首次构建.
-
-在同一个终端启动服务器并保存实际 PID:
+停止旧版服务器后,在同一个终端启动新版并保存实际 PID.
 
 ```bash
 bin/server --config config/server.toml &
@@ -27,15 +32,15 @@ serverPid=$!
 
 ## 2. 构建并发布新版本
 
-例如构建一个此前尚未使用的 v2:
+下面构建同为 ABI v2 的下一版业务插件.
 
 ```bash
-make -C plugins VERSION=v2
+make -C plugins VERSION=v4
 ```
 
-生成 plugins/business.v2.so.示例插件通过编译宏返回 TinyWebServer v2,业务版本标签与 plugin_api.h 的 ABI 版本独立.
+生成 plugins/business.v4.so.示例插件通过编译宏返回 TinyWebServer v4,业务版本标签与 plugin_api.h 的 ABI 版本独立.
 
-构建先写入 plugins/ 下的独立临时目录,链接成功后用硬链接原子发布新名字.已有目标文件不会被替换,构建失败不会发布半成品.源代码变化后不要复用旧标签,改用 v3 等新标签.这是本机同一文件系统内的发布方式,无需安装到系统库目录.
+构建先写入 plugins/ 下的独立临时目录,链接成功后用硬链接原子发布新名字.源代码变化后选择 v5 等尚未使用的标签.在同一文件系统内按路径加载生成的文件即可.
 
 ## 3. 修改目标路径并发出信号
 
@@ -44,7 +49,7 @@ make -C plugins VERSION=v2
 ```toml
 [plugin]
 enabled = true
-path = "../plugins/business.v2.so"
+path = "../plugins/business.v4.so"
 ```
 
 完成文件保存后,在保存了 serverPid 的同一终端发送:
@@ -55,7 +60,7 @@ kill -HUP "$serverPid"
 
 如果使用其他终端,需要先把 serverPid 设为目标服务器的实际 PID.不要向尚未升级到本轮代码的旧进程发送此信号.
 
-信号只提交重载请求,返回不表示重载已完成.重新请求 /api/version,确认返回 v2.启用日志时,log/ 中会记录 Business plugin reloaded 或 Plugin reload failed.继续更新时重复发布新文件、修改路径和发送信号即可.
+信号只提交重载请求.重新请求 /api/version,确认返回 v4.启用日志时,log/ 中会记录 Business plugin reloaded 或 Plugin reload failed.继续更新时重复发布新文件、修改路径和发送信号即可.
 
 ## 4. 运行机制
 
@@ -90,11 +95,11 @@ main在创建线程前屏蔽SIGHUP
 
 ## 6. 验证
 
-根目录的七个测试入口合计 271 项检查,其中:
+根目录的七个测试入口合计 289 项检查,以下是与热更新直接相关的部分.
 
-- plugin-test:26 项 Module 回归、14 项管理器及重载线程回归,以及独立加载程序.
-- http-test:17 项内存连接处理链检查,包含同一 keep-alive 连接切换、分段请求的版本选择、失败保留旧版及 HTTPS 复用分派.
-- server-test:23 个启动/运行场景和 5 项真实信号检查.使用模拟数据库和监听,真实 signalfd、epoll、配置重读与重载线程,验证信号发布新版和失败修复后重试.
+- `make plugin-test` 执行 36 项 Module 回归、14 项管理器及重载线程回归,以及独立加载程序.
+- `make http-test` 包含 24 项内存连接处理链检查,覆盖 ABI v2 请求与响应、同一 keep-alive 连接切换、分段请求的版本选择、失败保留旧版及 HTTPS 复用分派.
+- `make server-test` 执行 23 个启动/运行场景和 5 项真实信号检查.使用模拟数据库和监听,真实 signalfd、epoll、配置重读与重载线程,验证信号发布新版和失败修复后重试.
 
 管理器测试在插件函数执行到一半时阻塞旧请求,发布新版后检查旧实例仍有效,解除阻塞后检查其销毁时机.另有并发请求/重载、初始化阻塞时旧版本可用、任务合并和退出等待检查.
 

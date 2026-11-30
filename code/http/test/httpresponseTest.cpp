@@ -179,6 +179,9 @@ int main() {
         check(emptyResponse.starts_with("HTTP/1.1 500 Internal Server Error\r\n") &&
               emptyResponse.find("Content-length: 0\r\n\r\n") != std::string::npos,
               "empty inline error response preserves its status and length");
+        response.MakeTextResponse(buffer, "invalid input", "text/plain", false, 422);
+        check(buffer.RetrieveAllToString().starts_with("HTTP/1.1 422 \r\n") && response.Code() == 422,
+              "valid status survives without a known reason phrase");
         bool rejected = false;
         try {
             response.MakeTextResponse(buffer, "body", "text/plain\r\nInjected: yes", false);

@@ -2,6 +2,8 @@
 
 首次记录:2026-10-28.最近同步:2026-11-01.
 
+本文保留阶段六的 ABI v1 实现.当前 ABI v2 的部署步骤见 [热更新指南](plugin-hot-reload-guide.md),接口见 [插件模块](../code/plugin/readme.md).
+
 本文对应 [配置化与热更新指南](config-and-hot-reload-guide.md) 的阶段六.共享头、business.cpp、Module、启动配置和版本路由已接入,下文记录具体实现步骤.七个回归入口合计 271 项检查,用户环境中的真实端口访问和数据库验收仍需完成.模块说明见 [plugin 模块](../code/plugin/readme.md).
 
 本阶段的完成标准:主程序启动时加载一个 `.so`,GET `/api/version` 调用插件,正文仍由主程序缓冲区持有.运行期间修改配置或编译另一个版本,当前进程都不会自动切换;版本切换属于阶段七.

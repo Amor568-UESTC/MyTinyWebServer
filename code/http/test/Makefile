@@ -8,9 +8,10 @@ TLS_TEST_PROGRAM := $(BIN_DIR)/sslcontextTest
 REQUEST_TEST_PROGRAM := $(BIN_DIR)/httprequestTest
 PROCESS_TEST_PROGRAM := $(BIN_DIR)/httpconnProcessTest
 PLUGIN_FIXTURE_DIR := $(BIN_DIR)/plugin-fixtures
-PLUGIN_LIBRARIES := $(addprefix $(PLUGIN_FIXTURE_DIR)/,versionTwo.so handleFailure.so binaryBody.so valid.so badAbi.so)
+PLUGIN_LIBRARIES := $(addprefix $(PLUGIN_FIXTURE_DIR)/,versionTwo.so handleFailure.so binaryBody.so \
+	valid.so badAbi.so httpExchange.so fileResponse.so bodylessResponse.so invalidResponse.so)
 SOURCES := httpresponseTest.cpp ../httpresponse.cpp ../../buffer/buffer.cpp ../../log/log.cpp
-HEADERS := $(wildcard ../httpresponse.h ../../buffer/*.h ../../log/*.h ../../log/*.hpp)
+HEADERS := $(wildcard ../httpresponse.h ../httpmessage.h ../../buffer/*.h ../../log/*.h ../../log/*.hpp)
 
 .PHONY: all test clean
 .DELETE_ON_ERROR:
@@ -42,6 +43,11 @@ $(PLUGIN_FIXTURE_DIR)/%.so: ../../plugin/test/fixture.cpp ../../plugin/plugin_ap
 	mkdir -p "$(PLUGIN_FIXTURE_DIR)"
 	$(CXX) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -fvisibility=hidden -fno-gnu-unique \
 		-DFIXTURE_MODE=FixtureMode::$* "$<" -o "$@"
+
+$(PLUGIN_FIXTURE_DIR)/versionTwo.so: ../../../plugins/business.cpp ../../plugin/plugin_api.h Makefile
+	mkdir -p "$(PLUGIN_FIXTURE_DIR)"
+	$(CXX) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -fvisibility=hidden -I../../plugin \
+		-DTINYWEB_BUSINESS_VERSION='"v2"' "$<" -o "$@"
 
 test: all
 	"$(TEST_PROGRAM)"

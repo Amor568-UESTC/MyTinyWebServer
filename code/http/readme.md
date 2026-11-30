@@ -29,7 +29,7 @@ a=1
 
 源码仍保留旧的 `HTTP_CODE` 枚举，但当前 `parse()` 的返回类型是 `ParseRes`。
 
-- `ParseRequestLine_()` 提取方法、原始路径和版本,首页和页面别名映射移到业务层,解析器不再修改业务路径.
+- `ParseRequestLine_()` 提取方法、原始目标与版本,并按第一个问号拆分 path/query.解析后的请求头按接收顺序保存,字段名统一小写.
 - `ParseHeader_()` 校验字段名和字段值，头字段名统一转为小写。先检查全部字符，再保存一次字段。
 - `FinishHeadrs_()` 在空行处校验消息定界：拒绝当前未支持的 Transfer-Encoding，用 `from_chars` 完整解析非负 Content-Length，拒绝重复或非法长度；缺失长度时请求体长度为 0。
 - BODY 状态等待完整的 `contentLength_` 字节，消费当前请求体，不吞掉下一请求的数据。
@@ -61,7 +61,7 @@ a=1
 
 `MakeResponse()` 先确定文件映射结果，再生成状态行和响应头。文件准备成功时输出对应 Content-Length；无法准备文件时生成内联 HTML 错误正文，其 Content-Length 按实际正文计算。映射失败返回 `500 Internal Server Error`，内联错误响应使用 HTML 类型。
 
-业务已经确定的错误状态不会因错误页面缺失而被覆盖,例如没有 400.html 时仍返回内联 400 正文.MakeTextResponse() 支持业务提供的自有正文和 Content-Type,释放旧映射并将正文复制到 writeBuff_;长度按字节计算,拒绝带控制字符的类型字段.
+业务已经确定的错误状态在错误页面缺失时仍被保留.文件和内联响应可携带业务提供的响应头,Content-Length 和 Connection 由宿主生成.HEAD 返回相应的长度信息并省略正文.204、205 和 304 同样省略正文,其中 205 输出零长度. [HTTP/1.1 正文长度规则](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
 
 文件正文没有复制进 `writeBuff_`。每个响应持有自己的映射，这不是跨连接的文件缓存。只有旧响应不再被发送使用时，才能释放其映射。
 

@@ -1,5 +1,6 @@
 #include "../pluginmanager.h"
 #include "../pluginreloader.h"
+#include "requestfixture.h"
 
 #include <atomic>
 #include <chrono>
@@ -100,6 +101,7 @@ int main(int argc, char* argv[]) {
         cout << "PASS " << name << '\n';
     };
     try {
+        const auto versionRequest = ParsePluginRequest();
         run("manager starts without a module", [] {
             PluginManager manager;
             Require(manager.Snapshot() == nullptr, "unexpected initial module");
@@ -110,8 +112,8 @@ int main(int argc, char* argv[]) {
             auto old = manager.Snapshot();
             weak_ptr<Module> observed = old;
             manager.Reload(path("versionTwo"));
-            Require(manager.Snapshot()->Handle("/api/version") == "TinyWebServer v2\n", "new snapshot is stale");
-            Require(old->Handle("/api/version") == "TinyWebServer v1\n", "old snapshot was changed");
+            Require(manager.Snapshot()->Handle(versionRequest).body == "TinyWebServer v2\n", "new snapshot is stale");
+            Require(old->Handle(versionRequest).body == "TinyWebServer v1\n", "old snapshot was changed");
             Require(!observed.expired(), "old module released too soon");
             old.reset();
             Require(observed.expired(), "old module was retained after its last snapshot");
@@ -121,7 +123,7 @@ int main(int argc, char* argv[]) {
                 PluginManager manager;
                 manager.Reload(path("valid"));
                 ExpectFailure(manager, path(name));
-                Require(manager.Snapshot()->Handle("/api/version") == "TinyWebServer v1\n", "original module failed");
+                Require(manager.Snapshot()->Handle(versionRequest).body == "TinyWebServer v1\n", "original module failed");
             });
         }
         run("in-flight plugin call completes before old instance is destroyed", [&] {
@@ -131,13 +133,15 @@ int main(int argc, char* argv[]) {
             manager.Reload(path("blockingHandle"));
             weak_ptr<Module> old = manager.Snapshot();
             string body;
-            thread request([module = manager.Snapshot(), &body] { body = module->Handle("/api/version"); });
+            thread request([module = manager.Snapshot(), &body, &versionRequest] {
+                body = module->Handle(versionRequest).body;
+            });
             const bool entered = gate.Entered();
             try {
                 Require(entered, "plugin call did not reach the blocking point");
                 manager.Reload(path("versionTwo"));
                 Require(!old.expired(), "active plugin instance was destroyed");
-                Require(manager.Snapshot()->Handle("/api/version") == "TinyWebServer v2\n", "new calls cannot use v2");
+                Require(manager.Snapshot()->Handle(versionRequest).body == "TinyWebServer v2\n", "new calls cannot use v2");
             } catch (...) {
                 gate.Release();
                 request.join();
@@ -165,7 +169,8 @@ int main(int argc, char* argv[]) {
                 }
             });
             const bool entered = gate.Entered();
-            const bool usable = manager.Snapshot() == before && before->Handle("/api/version") == "TinyWebServer v1\n";
+            const bool usable = manager.Snapshot() == before &&
+                before->Handle(versionRequest).body == "TinyWebServer v1\n";
             gate.Release();
             reload.join();
             Require(entered && usable && !failure && manager.Snapshot() != before, "slow load blocked or broke publication");
@@ -179,7 +184,7 @@ int main(int argc, char* argv[]) {
                 workers.emplace_back([&] {
                     for (int j = 0; j < 200; ++j) {
                         const auto module = manager->Snapshot();
-                        const auto body = module->Handle("/api/version");
+                        const auto body = module->Handle(versionRequest).body;
                         if (body != "TinyWebServer v1\n" && body != "TinyWebServer v2\n") {
                             success.store(false);
                         }

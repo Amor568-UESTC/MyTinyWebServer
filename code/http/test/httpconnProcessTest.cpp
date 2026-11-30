@@ -226,6 +226,96 @@ int main(int argc, char* argv[]) {
         CheckResponse(connection.TakeResponse(), 200, string("A\0B", 3));
     });
     const auto pluginDirectory = filesystem::path(argv[1]).parent_path();
+    run("HEAD version retains the GET length and leaves the next response intact", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager(argv[1]));
+        connection.Feed("HEAD /api/version?client=test HTTP/1.1\r\nConnection: keep-alive\r\n\r\n" +
+                        Get("/api/version"));
+        Require(connection.process() && connection.IsKeepAlive(), "HEAD did not keep the connection open");
+        const auto wire = connection.TakeResponse();
+        Require(wire.starts_with("HTTP/1.1 200 OK\r\n") &&
+                wire.ends_with("Content-length: 17\r\n\r\n"), "HEAD sent a body or reported the wrong length");
+        Require(connection.process(), "request after HEAD was lost");
+        CheckResponse(connection.TakeResponse(), 200, "TinyWebServer v2\n");
+    });
+    run("version plugin returns method not allowed with Allow", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager(argv[1]));
+        connection.Feed("POST /api/version HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+        Require(connection.process(), "method response missing");
+        const auto wire = connection.TakeResponse();
+        CheckResponse(wire, 405, "Method Not Allowed\n");
+        Require(wire.find("\r\nAllow: GET, HEAD\r\n") != string::npos, "405 response lost Allow");
+    });
+    run("HTTP plugin sees the complete request and publishes two cookie fields", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager((pluginDirectory / "httpExchange.so").string()));
+        const string body("A\0B", 3);
+        connection.Feed("POST /api/version?tag=a%20b?tail HTTP/1.1\r\n"
+                        "Content-Type: application/octet-stream\r\n"
+                        "X-Label: first\r\nx-label: second\r\nContent-Length: 3\r\n\r\n" + body);
+        Require(connection.process(), "plugin exchange response missing");
+        const auto wire = connection.TakeResponse();
+        CheckResponse(wire, 201, body);
+        Require(wire.find("\r\nContent-type: application/octet-stream\r\n") != string::npos &&
+                wire.find("\r\nSet-Cookie: first=1; Path=/\r\nSet-Cookie: second=2; Path=/\r\n") != string::npos,
+                "plugin content type or repeated headers were lost");
+    });
+    run("plugin file result uses its chosen file, status, and headers", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager((pluginDirectory / "fileResponse.so").string()));
+        connection.Feed(Get("/api/version", true) + "HEAD /api/version HTTP/1.1\r\n\r\n");
+        Require(connection.process(), "plugin file response missing");
+        const auto wire = connection.TakeResponse();
+        CheckResponse(wire, 404, "INDEX_PAGE");
+        Require(wire.find("\r\nContent-type: application/octet-stream\r\n") != string::npos &&
+                wire.find("\r\nX-File: plugin\r\n") != string::npos, "plugin file metadata was lost");
+        Require(connection.process(), "HEAD file response missing");
+        const auto head = connection.TakeResponse();
+        Require(head.starts_with("HTTP/1.1 404 Not Found\r\n") &&
+                head.ends_with("Content-length: 10\r\n\r\n"), "HEAD file has a body or incorrect length");
+    });
+    run("missing plugin file falls back to a complete host error response", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager((pluginDirectory / "fileResponse.so").string()));
+        connection.Feed(Get("/api/version?missing"));
+        Require(connection.process(), "missing file response absent");
+        const auto wire = connection.TakeResponse();
+        Require(wire.starts_with("HTTP/1.1 404 Not Found\r\n") &&
+                wire.find("\r\nContent-type: text/html; charset=utf-8\r\n") != string::npos &&
+                wire.find("\r\nX-File:") == string::npos && wire.find("File unavailable!") != string::npos,
+                "file failure retained plugin file metadata or lost its error body");
+    });
+    run("bodyless plugin statuses delimit the next response correctly", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager((pluginDirectory / "bodylessResponse.so").string()));
+        connection.Feed(Get("/api/version", true) + Get("/api/version?reset", true) +
+                        Get("/api/version?unchanged", true) + Get("/"));
+        for (const int status : {204, 205, 304}) {
+            Require(connection.process() && connection.IsKeepAlive(), "bodyless response missing");
+            const auto wire = connection.TakeResponse();
+            Require(wire.starts_with("HTTP/1.1 " + to_string(status) + " ") &&
+                    wire.find("\r\n\r\n") == wire.size() - 4, "bodyless response contains content");
+            if (status == 205) {
+                Require(wire.ends_with("Content-length: 0\r\n\r\n"), "205 lacks zero length");
+            } else {
+                Require(wire.find("Content-length:") == string::npos, "204 or 304 unexpectedly has a length");
+            }
+        }
+        Require(connection.process(), "request after bodyless responses was lost");
+        CheckResponse(connection.TakeResponse(), 200, "INDEX_PAGE");
+    });
+    run("failed writer discards the plugin status and headers before serialization", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager((pluginDirectory / "invalidResponse.so").string()));
+        connection.Feed(Get("/api/version?managed", true) + Get("/"));
+        Require(connection.process(), "invalid plugin result produced no response");
+        const auto wire = connection.TakeResponse();
+        CheckResponse(wire, 500, "Internal Server Error\n");
+        Require(wire.find("\r\nX-Partial:") == string::npos, "partial plugin response escaped");
+        Require(connection.process(), "failed writer corrupted the next response");
+        CheckResponse(connection.TakeResponse(), 200, "INDEX_PAGE");
+    });
     run("same keep-alive connection selects a new version for its next request", [&] {
         const auto manager = LoadManager((pluginDirectory / "valid.so").string());
         weak_ptr<Module> old = manager->Snapshot();

@@ -1,20 +1,20 @@
 # 插件加载模块
 
-最近同步:2026-11-01.
+最近同步于2026-11-30.
 
-本模块已接入 WebServer 启动配置和 GET /api/version 路由,支持 SIGHUP 触发运行时版本切换.操作步骤见 [热更新指南](../../docs/plugin-hot-reload-guide.md).
+本模块通过 ABI v2 接收 /api/version 的 HTTP 请求,支持 SIGHUP 触发运行时版本切换.升级时同步编译宿主和新插件并重启一次.操作步骤见 [热更新指南](../../docs/plugin-hot-reload-guide.md).
 
 在本地 config/server.toml 中配置:
 
 ```toml
 [plugin]
 enabled = true
-path = "../plugins/business.v1.so"
+path = "../plugins/business.v3.so"
 ```
 
 相对路径以 TOML 文件所在目录为基准.默认禁用,禁用时保留主程序内置版本文本;启用后在创建监听和工作线程之前加载,失败返回非零退出码.连接持有 PluginManager,每次请求取得当前模块快照,HTTP 和 HTTPS 使用同一业务分派路径.
 
-主程序仅把 GET /api/version 交给插件.插件调用失败时返回公开的 HTTP 500 文本,原因记录在日志中.页面文件和登录注册继续由原业务层处理.接口自身不访问数据库,但服务器正常启动仍需要有效的数据库配置.
+主程序匹配 /api/version 后把请求交给插件.当前 business.cpp 支持 GET 和 HEAD,其他方法返回 405 和 Allow.插件执行失败时宿主记录原因并返回通用 HTTP 500.页面文件和登录注册由宿主业务层处理.
 
 | 文件 | 职责 |
 | --- | --- |
@@ -27,25 +27,29 @@ path = "../plugins/business.v1.so"
 
 ## 加载与调用
 
+下面的 `request` 是宿主已完成解析的 `HttpRequest`.
+
 ```cpp
-auto module = Module::Load("./plugins/business.v1.so");
-std::string body = module->Handle("/api/version");
+auto module = Module::Load("./plugins/business.v3.so");
+HandlerResult result = module->Handle(request);
 ```
 
-Load 按顺序完成 dlopen、dlsym、ABI 与函数表校验、create.返回后模块才可使用;加载失败抛异常,已取得的资源通过析构回收.空路径和含 NUL 的库路径直接拒绝.
+Load 按顺序完成 dlopen、dlsym、ABI 与函数表校验,再调用 create 并传入宿主服务表.加载失败抛异常,已取得的资源通过析构回收.空路径和含 NUL 的库路径直接拒绝.
 
 RTLD_NOW 在加载时解析依赖符号,RTLD_LOCAL 不主动向随后加载的库发布插件符号.路径中的 `/` 表示按路径查找,独立调用时建议使用 `./plugins/...` 或绝对路径.详见 [dlopen 手册](https://man7.org/linux/man-pages/man3/dlopen.3.html).
 
 dlsym 前先清除旧 dlerror,之后再次读取 dlerror 判断失败,入口地址还额外要求非空.详见 [dlsym 手册](https://man7.org/linux/man-pages/man3/dlsym.3.html).
 
-## 所有权与错误
+## HTTP 接口与所有权
 
-- Module 同时持有库句柄、函数表和实例.最后一个共享引用释放时,先 destroy 实例,再 dlclose 库句柄.
-- 不复制或移动 Module 本身,需要共享时复制 shared_ptr.调用 Handle 的整个过程应保留共享引用.
-- Handle 使用本次调用独立的正文缓冲区,append 返回前复制数据.返回 string 由主程序持有,发送正文不需要继续引用插件内部字符串.
-- 当前累计正文上限为 64KiB,空正文和含 NUL 的正文按字节长度处理.文件响应不经过这里,不受此限制.
-- handle 失败或任一次 append 失败都抛异常,不返回部分正文.插件忽略 append 错误时,缓冲区中的 failed 标志仍会令调用失败.
-- shared_ptr 保护模块有效期,可变实例状态仍由插件同步.目前 BusinessState 创建后只读.
+- `create()` 接收 Module 持有的 `TinywebHostApi`.插件可借用它直到 `destroy()` 返回.F01 的 `getService()` 对缺失服务输出空指针并返回 `TINYWEB_UNSUPPORTED`,日志与数据库由 F02 接入.
+- `handle()` 接收方法、原始请求目标、path、query、头字段、原始正文以及宿主上下文.宿主按第一个问号拆开 path/query,保留原始编码.请求头名转小写,重复字段保持接收顺序.`hostContext` 在 F01 为空.
+- 请求视图和 writer 在本次 `handle()` 内有效.响应回调在返回前复制数据,宿主拥有 `HandlerResult`.插件可并发处理请求,其可变实例状态由插件同步.
+- writer 接受 200 至 599 的最终状态码.正文可按字节追加至 64 KiB,包括 NUL.附加头字段上限为 64 条,总计 16 KiB,包含各行分隔符.Content-Type 通过专用回调设置,上限为 1024 字节.字段名和字段值在收集时校验.
+- `addHeader()` 保留重复 Set-Cookie.Content-Length、Connection、Transfer-Encoding 等传输字段由宿主生成或管理.正文与逻辑文件路径二选一,文件路径以 / 开头,上限 4096 字节,由宿主相对于 documentRoot 打开.
+- HEAD 由宿主省略正文并保留适用的长度信息.204、205 和 304 只接受无正文的业务结果. [HTTP 正文长度规则](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
+- 生成 404 等业务响应时 `handle()` 返回 `TINYWEB_OK`.如果 `handle()` 或任一 writer 回调失败,宿主丢弃部分结果并返回 500.未设置状态时默认为 200,文本默认为 `text/plain; charset=utf-8`,文件根据后缀选择类型.
+- 最后一个模块共享引用释放时,Module 先调用 destroy 销毁实例,再 dlclose 释放库句柄.
 
 dlclose 释放一次加载引用,不保证所有共享库立即从地址空间移除.当前关闭线程、连接和 SSL 的协调问题仍按原计划单独处理.
 
@@ -63,7 +67,7 @@ dlclose 释放一次加载引用,不保证所有共享库立即从地址空间�
 
 ```bash
 g++ -std=c++23 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden \
-    -Icode/plugin plugins/business.cpp -o plugins/business.v1.so
+    -Icode/plugin -DTINYWEB_BUSINESS_VERSION='"v3"' plugins/business.cpp -o plugins/business.v3.so
 ```
 
 | 选项 | 含义 |
@@ -77,7 +81,7 @@ g++ -std=c++23 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden \
 | `-shared` | 链接为共享库 |
 | `-fvisibility=hidden` | 默认隐藏符号,按声明显式导出入口 |
 | `-Icode/plugin` | 将该目录加入头文件查找路径 |
-| `-o plugins/business.v1.so` | 指定输出文件 |
+| `-o plugins/business.v3.so` | 指定输出文件 |
 
 对应文档:[语言标准](https://gcc.gnu.org/onlinedocs/gcc/C-Dialect-Options.html)、[优化](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)、[警告](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html)、[代码生成](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html)、[链接](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html)、[头文件目录](https://gcc.gnu.org/onlinedocs/gcc/Directory-Options.html).
 
@@ -85,4 +89,4 @@ g++ -std=c++23 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden \
 
 ## 验证
 
-根目录执行 `make plugin-test`,或进入 [test/](test/readme.md) 执行 `make test`.当前包含 26 项模块回归、14 项管理器及重载线程检查,并运行独立加载程序.配置、路由、连接处理链和信号回归由对应模块的 test 目录覆盖.
+根目录执行 `make plugin-test`,或进入 [test/](test/readme.md) 执行 `make test`.当前包含 36 项模块回归、14 项管理器及重载线程检查,并运行独立加载程序.请求响应链路由 `make http-test` 中的实际共享库测试覆盖.

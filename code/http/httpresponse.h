@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+#include <string>
 #include<unordered_map>
 #include<fcntl.h>
 #include<unistd.h>
@@ -8,16 +10,19 @@
 
 #include"../buffer/buffer.h"
 #include"../log/log.h"
+#include "httpmessage.h"
 
 class HttpResponse
 {
 private:
     void AddStateLine_(Buffer& buff);
-    void AddHeader_(Buffer& buff, const std::string& contentType);
+    void AddHeader_(Buffer& buff, const std::string& contentType, std::span<const HttpHeader> headers);
+    void EndHeaders_(Buffer& buff, size_t length);
+    void AddTextBody_(Buffer& buff, const std::string& body, bool headOnly);
     int OpenFile_() const;
+    int OpenReadableFile_(int& errorCode);
     bool MapFile_(int srcFd);
 
-    void ErrorHtml_();
     std::string GetFileType_();
 
     int code_;
@@ -36,12 +41,14 @@ public:
     ~HttpResponse();
 
     void Init(const std::string& srcDir, const std::string& path, bool isKeepAlive = false, int code = -1);
-    void MakeResponse(Buffer& buff);
+    void MakeResponse(Buffer& buff, const std::string& contentType = {},
+                      std::span<const HttpHeader> headers = {}, bool headOnly = false);
     void MakeTextResponse(Buffer& buff, const std::string& body, const std::string& contentType,
-                          bool isKeepAlive, int code = 200);
+                          bool isKeepAlive, int code = 200, std::span<const HttpHeader> headers = {},
+                          bool headOnly = false);
     void UnmapFile();
     char* File();
     size_t FileLen() const;
-    void ErrorContent(Buffer& buff,std::string message);
+    void ErrorContent(Buffer& buff, std::string message, bool headOnly = false);
     int Code() const {return code_;}
 };

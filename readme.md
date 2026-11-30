@@ -88,17 +88,19 @@ bin/server --config config/server.toml
 
 仓库的命名、注释、排版及测试目录约定见 [风格Skill参考](docs/skills/tinyweb-style/SKILL.md).
 
-业务层已与解析器分离:HttpRequest 只解析请求,RequestHandler 处理页面别名与业务分派,UserService 执行参数化 SQL,HandlerResult 交给 HttpResponse 生成文件或文本响应.GET `/api/version` 默认返回内置 `TinyWebServer v1\n`,启用插件后调用启动时加载的 .so.端点自身不访问数据库,但启动流程仍要求数据库连接池初始化成功.说明见 [handler 模块](code/handler/readme.md) 和 [plugin 模块](code/plugin/readme.md).
+HttpRequest 负责解析请求,RequestHandler 负责页面别名与业务分派,UserService 执行参数化 SQL.HandlerResult 交给 HttpResponse 生成文件或文本响应.`/api/version` 支持 GET 与 HEAD,启用插件后经 ABI v2 传递完整请求和响应.禁用插件时使用内置版本文本.服务器启动时仍会初始化数据库连接池.说明见 [handler 模块](code/handler/readme.md) 和 [plugin 模块](code/plugin/readme.md).
 
-插件单独编译后,在本机 config/server.toml 中启用:
+F01 已接通通用插件 HTTP 接口.后续将接入宿主日志与数据库服务,再迁移页面路由和登录注册.模块边界和各 feature 的验收顺序见 [业务模块与完整业务热更新计划](docs/business-module-plan.md).
+
+升级至 ABI v2 时,从当前源码选择新的版本标签构建,例如 `make -C plugins VERSION=v3`.在本机 `config/server.toml` 中配置新文件.
 
 ```toml
 [plugin]
 enabled = true
-path = "../plugins/business.v1.so"
+path = "../plugins/business.v3.so"
 ```
 
-相对路径以 TOML 文件所在目录为基准.首次部署新版主程序需编译并重启一次,之后可用 `make -C plugins VERSION=v2` 发布新版本,修改 plugin.path 并向该进程发送 SIGHUP.每次请求取得模块快照,旧请求继续使用原版本,已有 keep-alive 连接的下一请求也会取得新版.插件加载失败保留当前版本,单次业务失败返回 HTTP 500.静态资源与登录注册沿用原业务层.操作步骤见 [热更新指南](docs/plugin-hot-reload-guide.md).
+相对路径以 TOML 文件所在目录为基准.ABI v2 需要配套构建宿主并重启一次.之后可用 `make -C plugins VERSION=v4` 发布同 ABI 新版本,修改 plugin.path 并向该进程发送 SIGHUP.每次请求取得模块快照,旧请求继续使用原版本,已有 keep-alive 连接的下一请求也会取得新版.插件加载失败保留当前版本,单次插件调用失败返回 HTTP 500.静态资源与登录注册沿用原业务层.操作步骤见 [热更新指南](docs/plugin-hot-reload-guide.md).
 
 配置读取回归不依赖数据库服务和真实证书：
 
@@ -133,7 +135,7 @@ make sql-test
 
 可以进入任意上述目录,用 `make` 编译、`make test` 编译并运行、`make clean` 清理该 Makefile 生成的程序.原有 ThreadPoolV2 和 HTTPS 实验测试继续保留原来的单独编译方式,具体见各 test 目录的说明.
 
-七个根目录入口共 271 项检查:配置 71、连接池 15、文件与文本响应 17、请求解析 24、连接处理链 17、业务路由 27、用户服务 14、TLS 上下文及握手 10、日志 8、启动及运行场景 23、信号 5、插件模块 26、管理器与重载线程 14.插件入口还运行独立加载示例.TLS 测试通过内存 BIO 握手,信号测试使用真实 SIGHUP/signalfd/epoll,数据库和监听使用模拟依赖,均不需要本机数据库密码或占用服务端口.真实数据库业务、完整网络服务与并发关闭问题仍需独立验收.
+七个根目录入口共 289 项检查,包括配置 71、连接池 15、文件与文本响应 18、请求解析 24、连接处理链 24、业务路由 27、用户服务 14、TLS 上下文及握手 10、日志 8、启动及运行场景 23、信号 5、插件模块 36、管理器与重载线程 14.插件入口还运行独立加载示例.TLS 测试通过内存 BIO 握手,信号测试使用真实 SIGHUP/signalfd/epoll,数据库和监听使用模拟依赖.真实数据库业务、完整网络服务与并发关闭问题仍需独立验收.
 
 本机 `config/server.toml`、`.env`、证书、私钥和构建产物已由 `.gitignore` 忽略。`.vscode` 只共享 C++ 提示配置和文件类型关联，其他本地配置忽略。
 

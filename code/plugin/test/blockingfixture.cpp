@@ -21,7 +21,7 @@ void Trace(char event) noexcept {
     }
 }
 
-int Create(void** instance) noexcept {
+int Create(const TinywebHostApi*, void** instance) noexcept {
     Trace('C');
 #ifdef BLOCK_CREATE
     if (hook != nullptr) {

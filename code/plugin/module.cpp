@@ -1,45 +1,168 @@
 #include "module.h"
 
+#include <algorithm>
 #include <dlfcn.h>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
+#include <vector>
+
+#include "../http/httprequest.h"
 
 using namespace std;
 
 namespace {
 
-//当前插件只返回短文本,限制单次调用的累计正文为64KiB
+int GetService(void*, TinywebBytesView, uint32_t, const void** service) noexcept {
+    if (service == nullptr) {
+        return TINYWEB_ERROR;
+    }
+    *service = nullptr;
+    return TINYWEB_UNSUPPORTED;
+}
+
 constexpr size_t maxBodySize = 64 * 1024;
+constexpr size_t maxHeaderCount = 64;
+constexpr size_t maxHeaderBytes = 16 * 1024;
+constexpr size_t maxContentTypeSize = 1024;
+constexpr size_t maxFilePathSize = 4096;
 
 struct ResponseBuffer {
-    string body;
+    HandlerResult result;
+    size_t headerBytes = 0;
     bool failed = false;
 };
 
-int Append(void* user, const char* data, size_t size) noexcept {
+TinywebBytesView View(string_view value) noexcept {
+    return {value.data(), value.size()};
+}
+
+//所有响应回调共用失败标记,分配异常也不能越过ABI
+int UpdateResponse(void* user, auto update) noexcept {
     if (user == nullptr) {
-        return -1;
+        return TINYWEB_ERROR;
     }
     auto& buffer = *static_cast<ResponseBuffer*>(user);
     if (buffer.failed) {
-        return -1;
-    }
-    if ((data == nullptr && size != 0) || size > maxBodySize - buffer.body.size()) {
-        buffer.failed = true;
-        return -1;
+        return TINYWEB_ERROR;
     }
     try {
-        if (size != 0) {
-            buffer.body.append(data, size);
+        if (update(buffer)) {
+            return TINYWEB_OK;
         }
-        return 0;
     } catch (...) {
-        buffer.failed = true;
-        return -1;
+        //收集失败,由Handle统一生成错误
     }
+    buffer.failed = true;
+    return TINYWEB_ERROR;
+}
+
+bool IsValidFieldValue(string_view value, bool allowTab = false) {
+    return ranges::none_of(value, [allowTab](unsigned char c) {
+        return (c < 0x20 && !(allowTab && c == '\t')) || c == 0x7f;
+    });
+}
+
+bool IsValidHeaderName(string_view name) {
+    return ranges::all_of(name, [](char c) {
+        constexpr string_view symbols = "!#$%&'*+-.^_\x60|~";
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || symbols.find(c) != string_view::npos;
+    });
+}
+
+bool IsHostHeader(string_view name) {
+    constexpr string_view reserved[] = {
+        "connection", "content-length", "content-type", "keep-alive",
+        "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"
+    };
+    return ranges::any_of(reserved, [name](string_view field) {
+        return ranges::equal(name, field, [](char c, char lower) {
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<char>(c - 'A' + 'a');
+            }
+            return c == lower;
+        });
+    });
+}
+
+int SetStatus(void* user, uint32_t status) noexcept {
+    return UpdateResponse(user, [status](ResponseBuffer& buffer) {
+        if (status < 200 || status > 599) {
+            return false;
+        }
+        buffer.result.status = static_cast<int>(status);
+        return true;
+    });
+}
+
+int SetContentType(void* user, TinywebBytesView contentType) noexcept {
+    return UpdateResponse(user, [contentType](ResponseBuffer& buffer) {
+        if (contentType.data == nullptr || contentType.size == 0 || contentType.size > maxContentTypeSize) {
+            return false;
+        }
+        const string_view value(contentType.data, contentType.size);
+        if (!IsValidFieldValue(value)) {
+            return false;
+        }
+        buffer.result.contentType = value;
+        return true;
+    });
+}
+
+int AddHeader(void* user, TinywebBytesView name, TinywebBytesView value) noexcept {
+    return UpdateResponse(user, [name, value](ResponseBuffer& buffer) {
+        if (name.data == nullptr || name.size == 0 || name.size > maxHeaderBytes ||
+            (value.data == nullptr && value.size != 0) || value.size > maxHeaderBytes ||
+            buffer.result.headers.size() >= maxHeaderCount) {
+            return false;
+        }
+        const size_t bytes = name.size + value.size + 4; //": "和CRLF
+        const string_view fieldName(name.data, name.size);
+        const string_view fieldValue = value.size == 0 ? string_view{} : string_view(value.data, value.size);
+        if (bytes > maxHeaderBytes - buffer.headerBytes || !IsValidHeaderName(fieldName) ||
+            IsHostHeader(fieldName) || !IsValidFieldValue(fieldValue, true)) {
+            return false;
+        }
+        buffer.result.headers.push_back({string(fieldName), string(fieldValue)});
+        buffer.headerBytes += bytes;
+        return true;
+    });
+}
+
+int Append(void* user, const char* data, size_t size) noexcept {
+    return UpdateResponse(user, [data, size](ResponseBuffer& buffer) {
+        if (size == 0) {
+            return true;
+        }
+        if (data == nullptr || buffer.result.kind == HandlerResult::Kind::File ||
+            size > maxBodySize - buffer.result.body.size()) {
+            return false;
+        }
+        buffer.result.body.append(data, size);
+        return true;
+    });
+}
+
+int SetFile(void* user, TinywebBytesView path) noexcept {
+    return UpdateResponse(user, [path](ResponseBuffer& buffer) {
+        if (path.data == nullptr || path.size == 0 || path.size > maxFilePathSize ||
+            !buffer.result.body.empty()) {
+            return false;
+        }
+        const string_view value(path.data, path.size);
+        if (value.front() != '/' || !IsValidFieldValue(value)) {
+            return false;
+        }
+        buffer.result.path = value;
+        buffer.result.kind = HandlerResult::Kind::File;
+        return true;
+    });
 }
 
 } //namespace
+
+Module::Module() : hostApi_{TINYWEB_HOST_API_VERSION, sizeof(TinywebHostApi), nullptr, GetService} {}
 
 shared_ptr<Module> Module::Load(const string& path) {
     if (path.empty() || path.find('\0') != string::npos) {
@@ -80,8 +203,8 @@ shared_ptr<Module> Module::Load(const string& path) {
         throw runtime_error("Plugin API has missing functions");
     }
 
-    const int result = module->api_->create(&module->instance_);
-    if (result != 0 || module->instance_ == nullptr) {
+    const int result = module->api_->create(&module->hostApi_, &module->instance_);
+    if (result != TINYWEB_OK || module->instance_ == nullptr) {
         throw runtime_error("Plugin create failed");
     }
     return module;
@@ -97,14 +220,37 @@ Module::~Module() {
     }
 }
 
-string Module::Handle(const string& path) const {
+HandlerResult Module::Handle(const HttpRequest& request) const {
+    vector<TinywebHeaderView> headers;
+    headers.reserve(request.headers().size());
+    for (const auto& [name, value] : request.headers()) {
+        headers.push_back({View(name), View(value)});
+    }
+    const TinywebRequestView view = {
+        .method = View(request.method()),
+        .target = View(request.target()),
+        .path = View(request.path()),
+        .query = View(request.query()),
+        .headers = headers.data(),
+        .headerCount = headers.size(),
+        .body = View(request.body()),
+        .hostContext = nullptr
+    };
+
     ResponseBuffer buffer;
-    const TinywebRequestView request = {path.data(), path.size()};
-    const TinywebResponseWriter writer = {&buffer, Append};
-    const int result = api_->handle(instance_, &request, &writer);
-    //记住回调失败,插件忽略append的错误码时也不接受这次结果
-    if (result != 0 || buffer.failed) {
+    buffer.result.kind = HandlerResult::Kind::Text;
+    const TinywebResponseWriter writer = {&buffer, SetStatus, SetContentType, AddHeader, Append, SetFile};
+    const int result = api_->handle(instance_, &view, &writer);
+    if (result != TINYWEB_OK || buffer.failed) {
         throw runtime_error("Plugin handle failed");
     }
-    return std::move(buffer.body);
+    if (IsBodylessStatus(buffer.result.status) &&
+        (buffer.result.kind == HandlerResult::Kind::File || !buffer.result.body.empty())) {
+        throw runtime_error("Plugin response status does not allow a body");
+    }
+    if (buffer.result.kind == HandlerResult::Kind::Text && buffer.result.contentType.empty() &&
+        !IsBodylessStatus(buffer.result.status)) {
+        buffer.result.contentType = HandlerResult::defaultContentType;
+    }
+    return move(buffer.result);
 }

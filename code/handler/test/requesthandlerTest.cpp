@@ -127,11 +127,11 @@ int main(int argc, char* argv[]) {
                 result.body == "Internal Server Error\n" && result.path.empty(),
                 "plugin failure escaped or returned a successful fallback");
     });
-    run("non-GET version request does not enter the plugin", [&] {
-        const RequestHandler pluginHandler(Verify, Module::Load(argv[2]));
-        const auto result = pluginHandler.Handle(Parse("/api/version", "POST"));
-        Require(result.kind == HandlerResult::Kind::File && result.path == "/api/version",
-                "plugin handled an unsupported method");
+    run("version route passes HEAD and query to the plugin", [&] {
+        const RequestHandler pluginHandler(Verify, Module::Load(argv[1]));
+        const auto result = pluginHandler.Handle(Parse("/api/version?client=test", "HEAD"));
+        Require(result.kind == HandlerResult::Kind::Text && result.status == 200 &&
+                result.body == "TinyWebServer v2\n", "HEAD with query missed the version plugin");
     });
     run("static routes do not enter a failing plugin", [&] {
         const RequestHandler pluginHandler(Verify, Module::Load(argv[2]));

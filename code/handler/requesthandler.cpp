@@ -18,16 +18,21 @@ RequestHandler::RequestHandler(UserVerifier verifier, shared_ptr<Module> module)
 
 HandlerResult RequestHandler::Handle(const HttpRequest& request) const {
     HandlerResult result;
-    result.path = request.path();
-    if (request.method() == "GET" && result.path == "/api/version") {
+    if (request.path() == "/api/version") {
         result.kind = HandlerResult::Kind::Text;
-        result.path.clear();
+        result.contentType = HandlerResult::defaultContentType;
         if (module_ == nullptr) {
-            result.body = "TinyWebServer v1\n";
+            if (request.method() == "GET" || request.method() == "HEAD") {
+                result.body = "TinyWebServer v1\n";
+            } else {
+                result.status = 405;
+                result.headers.push_back({"Allow", "GET, HEAD"});
+                result.body = "Method Not Allowed\n";
+            }
             return result;
         }
         try {
-            result.body = module_->Handle(request.path());
+            return module_->Handle(request);
         } catch (const exception& error) {
             LOG_ERROR("Plugin request failed: %s", error.what());
             result.status = 500;
@@ -37,6 +42,7 @@ HandlerResult RequestHandler::Handle(const HttpRequest& request) const {
     }
 
     //页面别名属于路由规则,不修改解析器保存的请求路径
+    result.path = request.path();
     static const unordered_set<string> pages = {
         "/index", "/register", "/login", "/welcome", "/video", "/picture"
     };

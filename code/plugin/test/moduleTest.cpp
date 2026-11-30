@@ -1,4 +1,5 @@
 #include "../module.h"
+#include "requestfixture.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -64,13 +65,15 @@ int main(int argc, char* argv[]) {
     };
 
     try {
+        const auto request = ParsePluginRequest();
         run("real_plugin_and_body_ownership", [&] {
-            string body;
+            HandlerResult response;
             {
                 const auto module = load("business");
-                body = module->Handle("/api/version");
+                response = module->Handle(request);
             }
-            Require(body == "TinyWebServer v1\n", "Unexpected version body");
+            Require(response.status == 200 && response.contentType == "text/plain; charset=utf-8" &&
+                    response.body == "TinyWebServer v1\n", "Unexpected version response");
         });
         run("empty_path", [&] {
             ExpectError([] { Module::Load(""); }, "nonempty");
@@ -107,25 +110,25 @@ int main(int argc, char* argv[]) {
             run(name, [&] {
                 {
                     const auto module = load(name);
-                    ExpectError([&] { module->Handle("/api/version"); }, "handle failed");
+                    ExpectError([&] { module->Handle(request); }, "handle failed");
                     Require(ReadTrace(tracePath) == "C", "Module released during its call");
                 }
                 Require(ReadTrace(tracePath) == "CDU", "Incorrect destruction order");
             });
         }
         run("empty_body", [&] {
-            Require(load("emptyBody")->Handle("/api/version").empty(), "Expected an empty body");
+            Require(load("emptyBody")->Handle(request).body.empty(), "Expected an empty body");
         });
         run("binary_body", [&] {
-            Require(load("binaryBody")->Handle("/api/version") == string("A\0B", 3),
+            Require(load("binaryBody")->Handle(request).body == string("A\0B", 3),
                     "Binary body was truncated");
         });
         run("chunked_body", [&] {
-            Require(load("chunkedBody")->Handle("/api/version") == "TinyWebServer v1\n",
+            Require(load("chunkedBody")->Handle(request).body == "TinyWebServer v1\n",
                     "Append chunks were not combined");
         });
         run("exact_body_limit", [&] {
-            Require(load("exactLimit")->Handle("/api/version") == string(64 * 1024, 'x'),
+            Require(load("exactLimit")->Handle(request).body == string(64 * 1024, 'x'),
                     "Exact response limit was rejected");
         });
         run("shared_ownership_and_destruction_order", [&] {
@@ -133,23 +136,36 @@ int main(int argc, char* argv[]) {
             auto retained = module;
             module.reset();
             Require(ReadTrace(tracePath) == "C", "Shared module released too soon");
-            Require(retained->Handle("/api/version") == "TinyWebServer v1\n", "Retained module failed");
+            Require(retained->Handle(request).body == "TinyWebServer v1\n", "Retained module failed");
             retained.reset();
             Require(ReadTrace(tracePath) == "CDU", "Instance must be destroyed before library close");
         });
-        run("unsupported_route", [&] {
+        run("unknown_route_is_a_normal_404", [&] {
             const auto module = load("business");
-            ExpectError([&] { module->Handle("/missing"); }, "handle failed");
+            const auto response = module->Handle(ParsePluginRequest("GET /missing HTTP/1.1\r\n\r\n"));
+            Require(response.status == 404 && response.body == "Not Found\n", "Missing route did not return 404");
         });
+        const vector<string> invalidResponses = {
+            "status", "name", "value", "managed", "relative-file",
+            "file-then-body", "body-then-file", "count", "bytes", "bodyless"
+        };
+        for (const auto& invalid : invalidResponses) {
+            run("reject_invalid_response_" + invalid, [&] {
+                const auto module = load("invalidResponse");
+                const auto input = ParsePluginRequest("GET /api/version?" + invalid + " HTTP/1.1\r\n\r\n");
+                ExpectError([&] { module->Handle(input); },
+                            invalid == "bodyless" ? "does not allow a body" : "handle failed");
+            });
+        }
         run("concurrent_calls_have_separate_response_buffers", [&] {
             const auto module = load("business");
             atomic<bool> success = true;
             vector<thread> threads;
             for (int i = 0; i < 4; ++i) {
-                threads.emplace_back([module, &success] {
+                threads.emplace_back([module, &success, &request] {
                     try {
                         for (int j = 0; j < 100; ++j) {
-                            if (module->Handle("/api/version") != "TinyWebServer v1\n") {
+                            if (module->Handle(request).body != "TinyWebServer v1\n") {
                                 success.store(false);
                             }
                         }
