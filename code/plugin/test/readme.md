@@ -1,6 +1,6 @@
 # 插件加载测试
 
-最近同步于2026-11-30.
+最近同步于2026-12-01.
 
 在本目录执行:
 
@@ -10,7 +10,7 @@ make test
 make clean
 ```
 
-项目根目录可以执行 `make plugin-test`.默认在本目录生成 moduleTest、pluginmanagerTest、pluginSmoke 和 fixtures/;也可以传入 BIN_DIR 指定独立输出目录.产物已加入 .gitignore.
+项目根目录可以执行 `make plugin-test`.默认在本目录生成 moduleTest、pluginmanagerTest、pluginSmoke、hostservicesTest 和 fixtures/.可通过 BIN_DIR 指定输出目录.
 
 ## 验证范围
 
@@ -32,6 +32,8 @@ fixtures/business.so 从仓库的 plugins/business.cpp 单独编译,测试产物
 pluginmanagerTest 包含 14 项检查:初始空状态、版本切换与旧快照、五类加载失败保留当前模块、在途调用延迟销毁、初始化阻塞时原版本可用、并发请求与重载、空回调拒绝、回调失败后继续运行、忙碌期间任务合并和析构等待活动回调.
 
 blockingfixture.cpp 的额外测试入口安装主程序控制的阻塞点,不改变正式插件 ABI.测试线程在 create 或 handle 中等待条件变量,从而确定性验证发布时机和旧实例的有效期;没有依赖短暂睡眠来假设旧请求正在执行.
+
+hostservicesTest 通过 Module 加载真实 hostServices.so,使用可控的 MySQL 客户端函数桩.22 个场景覆盖服务查找、日志阈值和消息长度、不同类型参数、结果行、回调中断、提交与回滚,以及语句或连接清理失败.测试核对返回值、SQL 调用顺序与资源计数,可以在独立进程中运行单个场景.
 
 ## 独立加载程序
 

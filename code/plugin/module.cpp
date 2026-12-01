@@ -1,4 +1,5 @@
 #include "module.h"
+#include "hostservices.h"
 
 #include <algorithm>
 #include <dlfcn.h>
@@ -12,14 +13,6 @@
 using namespace std;
 
 namespace {
-
-int GetService(void*, TinywebBytesView, uint32_t, const void** service) noexcept {
-    if (service == nullptr) {
-        return TINYWEB_ERROR;
-    }
-    *service = nullptr;
-    return TINYWEB_UNSUPPORTED;
-}
 
 constexpr size_t maxBodySize = 64 * 1024;
 constexpr size_t maxHeaderCount = 64;
@@ -162,7 +155,7 @@ int SetFile(void* user, TinywebBytesView path) noexcept {
 
 } //namespace
 
-Module::Module() : hostApi_{TINYWEB_HOST_API_VERSION, sizeof(TinywebHostApi), nullptr, GetService} {}
+Module::Module() : hostApi_{TINYWEB_HOST_API_VERSION, sizeof(TinywebHostApi), nullptr, GetHostService} {}
 
 shared_ptr<Module> Module::Load(const string& path) {
     if (path.empty() || path.find('\0') != string::npos) {
@@ -221,6 +214,7 @@ Module::~Module() {
 }
 
 HandlerResult Module::Handle(const HttpRequest& request) const {
+    HostRequestContext hostContext;
     vector<TinywebHeaderView> headers;
     headers.reserve(request.headers().size());
     for (const auto& [name, value] : request.headers()) {
@@ -234,7 +228,7 @@ HandlerResult Module::Handle(const HttpRequest& request) const {
         .headers = headers.data(),
         .headerCount = headers.size(),
         .body = View(request.body()),
-        .hostContext = nullptr
+        .hostContext = &hostContext
     };
 
     ResponseBuffer buffer;
@@ -243,6 +237,9 @@ HandlerResult Module::Handle(const HttpRequest& request) const {
     const int result = api_->handle(instance_, &view, &writer);
     if (result != TINYWEB_OK || buffer.failed) {
         throw runtime_error("Plugin handle failed");
+    }
+    if (hostContext.HasTransaction()) {
+        throw runtime_error("Plugin left a database transaction open");
     }
     if (IsBodylessStatus(buffer.result.status) &&
         (buffer.result.kind == HandlerResult::Kind::File || !buffer.result.body.empty())) {

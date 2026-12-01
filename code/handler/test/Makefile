@@ -4,9 +4,10 @@ BIN_DIR ?= .
 TEST_PROGRAM := $(BIN_DIR)/requesthandlerTest
 SERVICE_TEST_PROGRAM := $(BIN_DIR)/userserviceTest
 SOURCES := requesthandlerTest.cpp ../requesthandler.cpp ../../http/httprequest.cpp \
-	../../buffer/buffer.cpp ../../log/log.cpp ../../plugin/module.cpp
+	../../buffer/buffer.cpp ../../log/log.cpp ../../plugin/module.cpp ../../plugin/hostservices.cpp \
+	../../pool/sqlconnpool.cpp
 HEADERS := $(wildcard ../*.h ../../http/httprequest.h ../../http/httpmessage.h ../../buffer/*.h \
-	../../log/*.h ../../log/*.hpp ../../plugin/*.h)
+	../../log/*.h ../../log/*.hpp ../../plugin/*.h ../../pool/*.h)
 PLUGIN_FIXTURE_DIR := $(BIN_DIR)/plugin-fixtures
 PLUGIN_LIBRARIES := $(PLUGIN_FIXTURE_DIR)/versionTwo.so $(PLUGIN_FIXTURE_DIR)/handleFailure.so
 WRAPS := mysql_server_init mysql_init mysql_real_connect mysql_close mysql_thread_init mysql_thread_end \
@@ -21,7 +22,7 @@ all: $(TEST_PROGRAM) $(SERVICE_TEST_PROGRAM) $(PLUGIN_LIBRARIES)
 
 $(TEST_PROGRAM): $(SOURCES) $(HEADERS) Makefile
 	mkdir -p "$(BIN_DIR)"
-	$(CXX) $(CPPFLAGS) $(CFLAGS) -pthread $(SOURCES) -o "$@" -ldl
+	$(CXX) $(CPPFLAGS) $(CFLAGS) -pthread $(SOURCES) -o "$@" -ldl -lmysqlclient
 
 $(PLUGIN_FIXTURE_DIR)/%.so: ../../plugin/test/fixture.cpp ../../plugin/plugin_api.h Makefile
 	mkdir -p "$(PLUGIN_FIXTURE_DIR)"

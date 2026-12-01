@@ -39,6 +39,7 @@ void SqlConnPool::Init(const char* host, int port, const char* user,
     }
 
     //初始化创建完全部的连接
+    string database = dbName == nullptr ? "" : dbName;
     using Connection = unique_ptr<MYSQL, decltype(&mysql_close)>;
     vector<Connection> pending;
     pending.reserve(static_cast<size_t>(connSize));
@@ -61,6 +62,7 @@ void SqlConnPool::Init(const char* host, int port, const char* user,
     for (const auto& sql : pending) {
         ready.push(sql.get());
     }
+    database_ = move(database);
     connQue_.swap(ready);
     for (auto& sql : pending) {
         sql.release();
@@ -79,17 +81,25 @@ MYSQL* SqlConnPool::GetConn() {
     return sql;
 }
 
-void SqlConnPool::FreeConn(MYSQL* conn) {
+void SqlConnPool::FreeConn(MYSQL* conn) noexcept {
     if (conn == nullptr) {
         return;
     }
-    unique_lock<mutex> locker(mtx_);
-    if (closed_) {
-        locker.unlock();
-        mysql_close(conn);
-        return;
+    try {
+        lock_guard<mutex> locker(mtx_);
+        if (!closed_) {
+            connQue_.push(conn);
+            return;
+        }
+    } catch (...) {
+        //归还失败时由当前持有者关闭
     }
-    connQue_.push(conn);
+    mysql_close(conn);
+}
+
+bool SqlConnPool::ResetConn(MYSQL* conn) const noexcept {
+    return conn != nullptr && mysql_reset_connection(conn) == 0 &&
+           (database_.empty() || mysql_select_db(conn, database_.c_str()) == 0);
 }
 
 int SqlConnPool::GetFreeConnCnt() {

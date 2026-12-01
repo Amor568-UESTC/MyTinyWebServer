@@ -90,7 +90,7 @@ bin/server --config config/server.toml
 
 HttpRequest 负责解析请求,RequestHandler 负责页面别名与业务分派,UserService 执行参数化 SQL.HandlerResult 交给 HttpResponse 生成文件或文本响应.`/api/version` 支持 GET 与 HEAD,启用插件后经 ABI v2 传递完整请求和响应.禁用插件时使用内置版本文本.服务器启动时仍会初始化数据库连接池.说明见 [handler 模块](code/handler/readme.md) 和 [plugin 模块](code/plugin/readme.md).
 
-F01 已接通通用插件 HTTP 接口.后续将接入宿主日志与数据库服务,再迁移页面路由和登录注册.模块边界和各 feature 的验收顺序见 [业务模块与完整业务热更新计划](docs/business-module-plan.md).
+F01 已接通通用插件 HTTP 接口,F02 已提供带版本的宿主日志与数据库服务.下一步迁移页面路由和登录注册.模块边界和各 feature 的验收顺序见 [业务模块与完整业务热更新计划](docs/business-module-plan.md).
 
 升级至 ABI v2 时,从当前源码选择新的版本标签构建,例如 `make -C plugins VERSION=v3`.在本机 `config/server.toml` 中配置新文件.
 
@@ -129,13 +129,13 @@ make sql-test
 | `code/http/test/` | `httpconnProcessTest` | `make http-test` |
 | `code/http/test/` | `sslcontextTest` | `make http-test` |
 | `code/handler/test/` | `requesthandlerTest` / `userserviceTest` | `make handler-test` |
-| `code/plugin/test/` | `moduleTest` / `pluginmanagerTest` / `pluginSmoke` | `make plugin-test` |
+| `code/plugin/test/` | `moduleTest` / `pluginmanagerTest` / `pluginSmoke` / `hostservicesTest` | `make plugin-test` |
 | `code/log/test/` | `logTest` | `make log-test` |
 | `code/server/test/` | `serverStartupTest` / `reloadsignalTest` | `make server-test` |
 
 可以进入任意上述目录,用 `make` 编译、`make test` 编译并运行、`make clean` 清理该 Makefile 生成的程序.原有 ThreadPoolV2 和 HTTPS 实验测试继续保留原来的单独编译方式,具体见各 test 目录的说明.
 
-七个根目录入口共 289 项检查,包括配置 71、连接池 15、文件与文本响应 18、请求解析 24、连接处理链 24、业务路由 27、用户服务 14、TLS 上下文及握手 10、日志 8、启动及运行场景 23、信号 5、插件模块 36、管理器与重载线程 14.插件入口还运行独立加载示例.TLS 测试通过内存 BIO 握手,信号测试使用真实 SIGHUP/signalfd/epoll,数据库和监听使用模拟依赖.真实数据库业务、完整网络服务与并发关闭问题仍需独立验收.
+七个根目录入口共 311 项检查,包括配置 71、连接池 15、文件与文本响应 18、请求解析 24、连接处理链 24、业务路由 27、用户服务 14、TLS 上下文及握手 10、日志 8、启动及运行场景 23、信号 5、插件模块 36、管理器与重载线程 14、宿主服务 22.插件入口还运行独立加载示例.TLS 测试通过内存 BIO 握手,信号测试使用真实 SIGHUP/signalfd/epoll,数据库和监听使用模拟依赖.
 
 本机 `config/server.toml`、`.env`、证书、私钥和构建产物已由 `.gitignore` 忽略。`.vscode` 只共享 C++ 提示配置和文件类型关联，其他本地配置忽略。
 

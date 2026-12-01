@@ -79,7 +79,7 @@ int HttpExchange(const FixtureState& state, const TinywebRequestView& request,
                  const TinywebResponseWriter& writer) {
     if (View(request.method) != "POST" || View(request.target) != "/api/version?tag=a%20b?tail" ||
         View(request.path) != "/api/version" || View(request.query) != "tag=a%20b?tail" ||
-        request.headerCount != 4 || request.headers == nullptr || request.hostContext != nullptr) {
+        request.headerCount != 4 || request.headers == nullptr || request.hostContext == nullptr) {
         return TINYWEB_ERROR;
     }
     const auto* headers = request.headers;

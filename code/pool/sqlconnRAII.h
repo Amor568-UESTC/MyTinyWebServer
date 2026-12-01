@@ -43,6 +43,18 @@ public:
         }
     }
 
+    bool ResetSession() noexcept {
+        return connpool_->ResetConn(sql_);
+    }
+
+    //关闭租借的连接,原先输出给调用方的指针随之失效
+    void Discard() noexcept {
+        if (sql_ != nullptr) {
+            mysql_close(sql_);
+            sql_ = nullptr;
+        }
+    }
+
     SqlConnRAII(const SqlConnRAII&) = delete;
     SqlConnRAII& operator=(const SqlConnRAII&) = delete;
     SqlConnRAII(SqlConnRAII&&) = delete;

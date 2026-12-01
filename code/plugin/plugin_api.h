@@ -42,7 +42,7 @@ typedef struct {
     size_t headerCount;
 
     TinywebBytesView body;
-    //请求级宿主上下文,当前为空,后续由宿主服务解释
+    //请求级不透明上下文,仅在本次handle中传给宿主服务
     void* hostContext;
 } TinywebRequestView;
 
@@ -69,6 +69,7 @@ typedef struct {
     uint32_t structSize;
     void* user;
 
+    //成功输出只读服务表,有效期覆盖实例的destroy
     //不支持的服务返回TINYWEB_UNSUPPORTED并输出空指针
     int (*getService)(void* user, TinywebBytesView name, uint32_t version, const void** service);
 } TinywebHostApi;

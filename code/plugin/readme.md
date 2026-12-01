@@ -1,6 +1,6 @@
 # 插件加载模块
 
-最近同步于2026-11-30.
+最近同步于2026-12-01.
 
 本模块通过 ABI v2 接收 /api/version 的 HTTP 请求,支持 SIGHUP 触发运行时版本切换.升级时同步编译宿主和新插件并重启一次.操作步骤见 [热更新指南](../../docs/plugin-hot-reload-guide.md).
 
@@ -19,6 +19,8 @@ path = "../plugins/business.v3.so"
 | 文件 | 职责 |
 | --- | --- |
 | `plugin_api.h` | 主程序与插件共同使用的 C 接口 |
+| `hostservices_api.h` | 日志和数据库服务的 C 接口,两项服务分别管理版本 |
+| `hostservices.h/.cpp` | 服务查找、日志适配与每次请求的 SQL 资源管理 |
 | `module.h/.cpp` | 库句柄、函数表和插件实例的 RAII 管理 |
 | `pluginmanager.h/.cpp` | 当前版本发布、请求快照和串行重载 |
 | `pluginreloader.h/.cpp` | 独立重载线程、任务合并和退出等待 |
@@ -42,8 +44,8 @@ dlsym 前先清除旧 dlerror,之后再次读取 dlerror 判断失败,入口地�
 
 ## HTTP 接口与所有权
 
-- `create()` 接收 Module 持有的 `TinywebHostApi`.插件可借用它直到 `destroy()` 返回.F01 的 `getService()` 对缺失服务输出空指针并返回 `TINYWEB_UNSUPPORTED`,日志与数据库由 F02 接入.
-- `handle()` 接收方法、原始请求目标、path、query、头字段、原始正文以及宿主上下文.宿主按第一个问号拆开 path/query,保留原始编码.请求头名转小写,重复字段保持接收顺序.`hostContext` 在 F01 为空.
+- `create()` 接收 Module 持有的 `TinywebHostApi`.插件可借用它直到 `destroy()` 返回.`getService()` 按名称和版本提供服务表.缺失的服务或版本输出空指针并返回 `TINYWEB_UNSUPPORTED`.
+- `handle()` 接收方法、原始请求目标、path、query、头字段、原始正文以及宿主上下文.宿主按第一个问号拆开 path/query,保留原始编码.请求头名转小写,重复字段保持接收顺序.`hostContext` 可传给数据库服务.
 - 请求视图和 writer 在本次 `handle()` 内有效.响应回调在返回前复制数据,宿主拥有 `HandlerResult`.插件可并发处理请求,其可变实例状态由插件同步.
 - writer 接受 200 至 599 的最终状态码.正文可按字节追加至 64 KiB,包括 NUL.附加头字段上限为 64 条,总计 16 KiB,包含各行分隔符.Content-Type 通过专用回调设置,上限为 1024 字节.字段名和字段值在收集时校验.
 - `addHeader()` 保留重复 Set-Cookie.Content-Length、Connection、Transfer-Encoding 等传输字段由宿主生成或管理.正文与逻辑文件路径二选一,文件路径以 / 开头,上限 4096 字节,由宿主相对于 documentRoot 打开.
@@ -52,6 +54,25 @@ dlsym 前先清除旧 dlerror,之后再次读取 dlerror 判断失败,入口地�
 - 最后一个模块共享引用释放时,Module 先调用 destroy 销毁实例,再 dlclose 释放库句柄.
 
 dlclose 释放一次加载引用,不保证所有共享库立即从地址空间移除.当前关闭线程、连接和 SSL 的协调问题仍按原计划单独处理.
+
+## 宿主服务
+
+插件通过 `hostservices_api.h` 中的名字和版本查询服务.在 `create()` 中查找并校验函数表的 `apiVersion` 和 `structSize`,再把只读指针保存在插件实例中.服务表覆盖实例生命周期.`TinywebPluginApi` 仍为 ABI v2,使用新服务的插件需要在提供对应版本的宿主上运行.
+
+| 服务 | 版本 | 功能 |
+| --- | --- | --- |
+| `tinyweb.log` | 1 | `write(level, message)` 使用宿主日志阈值、路径和队列 |
+| `tinyweb.db` | 1 | `query`、`execute` 执行预处理语句,`begin`、`commit`、`rollback` 管理事务 |
+
+日志支持 DEBUG、INFO、WARN 和 ERROR.消息按长度读取,上限 4 KiB,一个调用提交一条文本记录.宿主数据库错误日志记录操作名和错误码,插件自行决定业务日志内容.
+
+数据库调用只在 `handle()` 内同步使用该请求的 `hostContext`.第一次数据库调用借用现有连接池中的一个连接,同一请求内的后续语句和事务继续使用它.池空时返回 `TINYWEB_DB_UNAVAILABLE`.重复键返回 `TINYWEB_DB_DUPLICATE_KEY`,其他失败返回 `TINYWEB_ERROR`.
+
+- 参数支持 NULL、有符号与无符号 64 位整数、有限 double、文本和二进制.每条 SQL 上限 64 KiB、256 个参数,文本与二进制参数累计最多 4 MiB.
+- `query()` 通过回调逐行读取一个结果集,每次查询最多 64 列、1024 行及 4 MiB 字段数据.列按 SQL 顺序返回,数字等类型由 MySQL 转成字节文本,二进制值按原始长度读取.`isNull` 区分 SQL NULL 和长度为零的值.插件需要保留数据时应在回调内复制.回调返回非零终止查询,查询失败时调用方应丢弃已收集的行.
+- `execute()` 用于无结果集的语句,成功返回受影响行数和插入 ID,失败时输出清零.参数绑定和语句释放由宿主处理.语句应当是 MySQL 支持预处理的单条 SQL. [MySQL 预处理语句](https://dev.mysql.com/doc/refman/8.4/en/sql-prepared-statements.html)
+- 在行回调中再次使用同一请求的数据库服务会返回失败.事务中的调用失败后须回滚,同一请求一次只持有一个事务.请求结束时回滚遗漏的事务并拒绝未结束事务生成的成功响应.事务内使用可回滚的业务数据语句. [MySQL 隐式提交规则](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
+- 归还连接前重置会话并恢复连接池配置的数据库.重置或清理失败时关闭连接,池的空闲容量会相应减少. [MySQL 会话重置](https://dev.mysql.com/doc/c-api/8.4/en/mysql-reset-connection.html)
 
 ## extern "C" 与导出属性
 
