@@ -140,10 +140,11 @@ int main(int argc, char* argv[]) {
             retained.reset();
             Require(ReadTrace(tracePath) == "CDU", "Instance must be destroyed before library close");
         });
-        run("unknown_route_is_a_normal_404", [&] {
+        run("unmatched_route_selects_a_logical_file", [&] {
             const auto module = load("business");
             const auto response = module->Handle(ParsePluginRequest("GET /missing HTTP/1.1\r\n\r\n"));
-            Require(response.status == 404 && response.body == "Not Found\n", "Missing route did not return 404");
+            Require(response.kind == HandlerResult::Kind::File && response.status == 200 &&
+                    response.path == "/missing", "Plugin did not delegate the file to the host");
         });
         const vector<string> invalidResponses = {
             "status", "name", "value", "managed", "relative-file",

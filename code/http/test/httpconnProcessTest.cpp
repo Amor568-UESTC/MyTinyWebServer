@@ -202,12 +202,29 @@ int main(int argc, char* argv[]) {
         }
         Require(!connection.IsKeepAlive(), "pipeline ignored the final Connection close");
     });
-    run("plugin failure returns 500 and allows the next buffered request", [&] {
+    run("business plugin rejects malformed forms and closes the response", [&] {
         Connection connection;
-        connection.SetPluginManager(LoadManager(argv[2]));
+        connection.SetPluginManager(LoadManager(argv[1]));
+        connection.Feed("POST /login HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+                        "Content-Length: 3\r\nConnection: keep-alive\r\n\r\nx=%");
+        Require(connection.process() && !connection.IsKeepAlive(), "invalid plugin form retained keep-alive");
+        Require(connection.TakeResponse().starts_with("HTTP/1.1 400 Bad Request\r\n"), "plugin form did not produce 400");
+    });
+    run("unmatched business plugin paths use the host file lookup", [&] {
+        Connection connection;
+        connection.SetPluginManager(LoadManager(argv[1]));
+        connection.Feed(Get("/missing"));
+        Require(connection.process() && connection.TakeResponse().starts_with("HTTP/1.1 404 Not Found\r\n"),
+                "missing business file did not produce 404");
+    });
+    run("plugin failure returns 500 and allows the next buffered request", [&] {
+        const auto manager = LoadManager(argv[2]);
+        Connection connection;
+        connection.SetPluginManager(manager);
         connection.Feed(Get("/api/version", true) + Get("/"));
         Require(connection.process() && connection.IsKeepAlive(), "plugin failure broke valid framing");
         CheckResponse(connection.TakeResponse(), 500, "Internal Server Error\n");
+        manager->Reload(argv[1]);
         Require(connection.process(), "request after plugin failure was lost");
         CheckResponse(connection.TakeResponse(), 200, "INDEX_PAGE");
     });
@@ -287,8 +304,9 @@ int main(int argc, char* argv[]) {
                 "file failure retained plugin file metadata or lost its error body");
     });
     run("bodyless plugin statuses delimit the next response correctly", [&] {
+        const auto manager = LoadManager((pluginDirectory / "bodylessResponse.so").string());
         Connection connection;
-        connection.SetPluginManager(LoadManager((pluginDirectory / "bodylessResponse.so").string()));
+        connection.SetPluginManager(manager);
         connection.Feed(Get("/api/version", true) + Get("/api/version?reset", true) +
                         Get("/api/version?unchanged", true) + Get("/"));
         for (const int status : {204, 205, 304}) {
@@ -302,18 +320,32 @@ int main(int argc, char* argv[]) {
                 Require(wire.find("Content-length:") == string::npos, "204 or 304 unexpectedly has a length");
             }
         }
+        manager->Reload(argv[1]);
         Require(connection.process(), "request after bodyless responses was lost");
         CheckResponse(connection.TakeResponse(), 200, "INDEX_PAGE");
     });
     run("failed writer discards the plugin status and headers before serialization", [&] {
+        const auto manager = LoadManager((pluginDirectory / "invalidResponse.so").string());
         Connection connection;
-        connection.SetPluginManager(LoadManager((pluginDirectory / "invalidResponse.so").string()));
+        connection.SetPluginManager(manager);
         connection.Feed(Get("/api/version?managed", true) + Get("/"));
         Require(connection.process(), "invalid plugin result produced no response");
         const auto wire = connection.TakeResponse();
         CheckResponse(wire, 500, "Internal Server Error\n");
         Require(wire.find("\r\nX-Partial:") == string::npos, "partial plugin response escaped");
+        manager->Reload(argv[1]);
         Require(connection.process(), "failed writer corrupted the next response");
+        CheckResponse(connection.TakeResponse(), 200, "INDEX_PAGE");
+    });
+    run("same connection uses the new plugin to resolve the next page", [&] {
+        const auto manager = LoadManager((pluginDirectory / "fileResponse.so").string());
+        Connection connection;
+        connection.SetPluginManager(manager);
+        connection.Feed(Get("/", true) + Get("/"));
+        Require(connection.process() && connection.IsKeepAlive(), "old page response missing");
+        CheckResponse(connection.TakeResponse(), 404, "INDEX_PAGE");
+        manager->Reload(argv[1]);
+        Require(connection.process(), "new page response missing");
         CheckResponse(connection.TakeResponse(), 200, "INDEX_PAGE");
     });
     run("same keep-alive connection selects a new version for its next request", [&] {

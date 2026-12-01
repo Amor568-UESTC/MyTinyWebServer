@@ -1,4 +1,4 @@
-.PHONY: all clean config-test sql-test http-test log-test server-test handler-test plugin-test
+.PHONY: all clean config-test sql-test http-test log-test server-test handler-test plugin-test business-test
 
 all:
 	$(MAKE) -C build
@@ -26,4 +26,7 @@ handler-test:
 
 plugin-test:
 	$(MAKE) -C build plugin-test
+
+business-test:
+	$(MAKE) -C build business-test
 

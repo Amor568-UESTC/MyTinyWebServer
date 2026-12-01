@@ -2,7 +2,7 @@
 
 本目录执行 `make test`,或在项目根目录执行 `make handler-test`.单独 make 只编译,默认生成 `requesthandlerTest` 和 `userserviceTest`,`make clean` 清理这两个程序.可以通过 BIN_DIR 指定其他输出目录.
 
-requesthandlerTest 包含 27 项路由检查,用替代验证函数检查页面别名、登录注册参数和结果、原始请求不被改写、非业务请求不触发验证,以及版本接口返回自有文本.真实加载测试插件验证 v2 正文、调用失败 500、按 GET 分派,静态页面和登录仍由主程序处理.该测试不链接 MySQL 客户端库.
+requesthandlerTest 包含 28 项检查,用替代验证函数检查禁用插件时的页面别名、登录注册参数和结果、请求路径保留、非法表单和版本接口.加载真实测试插件验证各类请求进入插件,调用失败时返回 500,登录和注册没有执行内置验证函数.测试程序链接 MySQL 客户端库以支持宿主服务,运行时不连接数据库.
 
 测试插件从 code/plugin/test/fixture.cpp 独立构建到本目录的 plugin-fixtures/,make test 自动传入文件路径.不修改 plugins/ 下的业务产物.
 

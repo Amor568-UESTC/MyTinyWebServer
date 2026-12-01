@@ -53,35 +53,35 @@ int main() {
     run("POST parsing completes without linking MySQL at every split", [] {
         CheckEverySplit(FormRequest("username=test&password=a%2Bb"), "/login");
     });
-    run("form decoding preserves the raw body", [] {
+    run("parser preserves the complete raw form body and media type", [] {
         const string body = "username=a+b%26c&password=%2B%3D%25&utf8=%E4%BD%A0";
         Buffer buffer;
         buffer.Append(FormRequest(body, "Application/X-WWW-Form-Urlencoded; charset=UTF-8"));
         HttpRequest request;
         Require(request.parse(buffer) == HttpRequest::ParseRes::Complete, "valid form was rejected");
         Require(request.body() == body && request.path() == "/login", "parser performed a business action");
-        Require(request.GetPost("username") == "a b&c" && request.GetPost("password") == "+=%" &&
-                request.GetPost("utf8") == "\xe4\xbd\xa0", "incorrect percent decoding");
+        Require(request.headers()[1].value == "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+                "parser changed the form media type");
     });
-    run("form fields use the first equals sign and the last duplicate value", [] {
+    run("parser preserves duplicate fields and extra equals in the body", [] {
         Buffer buffer;
-        buffer.Append(FormRequest("x=first&x=a=b&empty=&flag&&nul=%00"));
+        const string body = "x=first&x=a=b&empty=&flag&&nul=%00";
+        buffer.Append(FormRequest(body));
         HttpRequest request;
-        Require(request.parse(buffer) == HttpRequest::ParseRes::Complete, "valid fields were rejected");
-        Require(request.GetPost("x") == "a=b" && request.GetPost("empty").empty() &&
-                request.GetPost("flag").empty() && request.GetPost("nul") == string(1, '\0'), "wrong field values");
+        Require(request.parse(buffer) == HttpRequest::ParseRes::Complete && request.body() == body,
+                "parser changed the body fields");
     });
     run("non-form request body is opaque", [] {
         Buffer buffer;
         buffer.Append(FormRequest("username=raw%GG", "application/json"));
         HttpRequest request;
-        Require(request.parse(buffer) == HttpRequest::ParseRes::Complete && request.GetPost("username").empty() &&
-                request.body() == "username=raw%GG", "non-form body was decoded");
+        Require(request.parse(buffer) == HttpRequest::ParseRes::Complete && request.body() == "username=raw%GG",
+                "non-form body was decoded");
     });
     run("empty POST form completes without business execution", [] {
         CheckEverySplit(FormRequest(""), "/login");
     });
-    run("pipeline preserves the next request and resets form fields", [] {
+    run("pipeline preserves the next request and resets the body", [] {
         const string next = "GET /video HTTP/1.1\r\nConnection: close\r\n\r\n";
         Buffer buffer;
         buffer.Append(FormRequest("username=first&password=secret") + next);
@@ -90,7 +90,7 @@ int main() {
                 buffer.ReadableBytes() == next.size(), "first parse consumed the next request");
         request.Init();
         Require(request.parse(buffer) == HttpRequest::ParseRes::Complete && request.path() == "/video" &&
-                request.GetPost("username").empty() && !request.IsKeepAlive(), "request state leaked across pipeline");
+                request.body().empty() && !request.IsKeepAlive(), "request state leaked across pipeline");
     });
     run("Connection tokens are merged and close takes priority", [] {
         Buffer buffer;
@@ -111,6 +111,15 @@ int main() {
         Require(request.parse(buffer) == HttpRequest::ParseRes::NeedMore &&
                 string(buffer.Peek(), buffer.ReadableBytes()) == "Host: local", "partial header was consumed");
     });
+    for (const string body : {"password=%", "password=%2", "password=%GG"}) {
+        run("HTTP framing preserves form data: " + body, [&] {
+            Buffer buffer;
+            buffer.Append(FormRequest(body));
+            HttpRequest request;
+            Require(request.parse(buffer) == HttpRequest::ParseRes::Complete && request.body() == body,
+                    "HTTP parser interpreted a business payload");
+        });
+    }
 
     const vector<pair<string, string>> invalid = {
         {"invalid request line", "INVALID\r\n\r\n"},
@@ -124,9 +133,6 @@ int main() {
         {"invalid header name", "GET / HTTP/1.1\r\nBad Header: value\r\n\r\n"},
         {"control character in header", "GET / HTTP/1.1\r\nX-Test: a\x01" "b\r\n\r\n"},
         {"DEL in header", "GET / HTTP/1.1\r\nX-Test: a\x7f" "b\r\n\r\n"},
-        {"trailing form percent", FormRequest("password=%")},
-        {"short form percent", FormRequest("password=%2")},
-        {"non-hex form percent", FormRequest("password=%GG")},
     };
     for (const auto& [name, wire] : invalid) {
         run(name, [&] {

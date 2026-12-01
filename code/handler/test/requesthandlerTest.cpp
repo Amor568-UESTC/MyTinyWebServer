@@ -47,7 +47,7 @@ int main(int argc, char* argv[]) {
     }
     int passed = 0;
     int failed = 0;
-    const RequestHandler handler(Verify);
+    const RequestHandler handler(nullptr, Verify);
     const auto run = [&](const string& name, const function<void()>& test) {
         verificationCalls = 0;
         try {
@@ -102,17 +102,22 @@ int main(int argc, char* argv[]) {
         const auto result = handler.Handle(Parse("/submit", "POST", "username=alice&password=secret"));
         Require(result.path == "/submit" && verificationCalls == 0, "unrelated route attempted verification");
     });
+    run("malformed legacy form returns 400 without user verification", [&] {
+        const auto result = handler.Handle(Parse("/login", "POST", "username=alice&password=%GG"));
+        Require(result.status == 400 && result.path == "/400.html" && verificationCalls == 0,
+                "malformed form reached user verification");
+    });
     run("null verification function is rejected", [] {
         bool rejected = false;
         try {
-            RequestHandler invalid(nullptr);
+            RequestHandler invalid(nullptr, nullptr);
         } catch (const invalid_argument&) {
             rejected = true;
         }
         Require(rejected, "null verification function was accepted");
     });
     run("version route calls the injected plugin", [&] {
-        const RequestHandler pluginHandler(Verify, Module::Load(argv[1]));
+        const RequestHandler pluginHandler(Module::Load(argv[1]), Verify);
         const auto request = Parse("/api/version");
         const auto result = pluginHandler.Handle(request);
         Require(result.kind == HandlerResult::Kind::Text && result.status == 200 &&
@@ -121,32 +126,33 @@ int main(int argc, char* argv[]) {
                 "version route did not use the plugin");
     });
     run("plugin failure produces a public 500 response", [&] {
-        const RequestHandler pluginHandler(Verify, Module::Load(argv[2]));
+        const RequestHandler pluginHandler(Module::Load(argv[2]), Verify);
         const auto result = pluginHandler.Handle(Parse("/api/version"));
         Require(result.kind == HandlerResult::Kind::Text && result.status == 500 &&
                 result.body == "Internal Server Error\n" && result.path.empty(),
                 "plugin failure escaped or returned a successful fallback");
     });
     run("version route passes HEAD and query to the plugin", [&] {
-        const RequestHandler pluginHandler(Verify, Module::Load(argv[1]));
+        const RequestHandler pluginHandler(Module::Load(argv[1]), Verify);
         const auto result = pluginHandler.Handle(Parse("/api/version?client=test", "HEAD"));
         Require(result.kind == HandlerResult::Kind::Text && result.status == 200 &&
                 result.body == "TinyWebServer v2\n", "HEAD with query missed the version plugin");
     });
-    run("static routes do not enter a failing plugin", [&] {
-        const RequestHandler pluginHandler(Verify, Module::Load(argv[2]));
-        for (const auto& [path, expected] : routes) {
+    run("all file routes enter the plugin and failures return 500", [&] {
+        const RequestHandler pluginHandler(Module::Load(argv[2]), Verify);
+        for (const auto& [path, ignored] : routes) {
             const auto result = pluginHandler.Handle(Parse(path));
-            Require(result.kind == HandlerResult::Kind::File && result.path == expected,
-                    "static route was sent to the plugin");
+            Require(result.kind == HandlerResult::Kind::Text && result.status == 500 && result.path.empty(),
+                    "file route bypassed the plugin");
         }
     });
-    run("login stays with the user service when a plugin is enabled", [&] {
+    run("failed plugin login and registration never retry against the legacy user service", [&] {
         accepted = true;
-        const RequestHandler pluginHandler(Verify, Module::Load(argv[2]));
-        const auto result = pluginHandler.Handle(Parse("/login", "POST", "username=alice&password=secret"));
-        Require(result.path == "/welcome.html" && verificationCalls == 1 && login,
-                "plugin replaced the login route");
+        const RequestHandler pluginHandler(Module::Load(argv[2]), Verify);
+        for (const string path : {"/login", "/register.html"}) {
+            const auto result = pluginHandler.Handle(Parse(path, "POST", "username=alice&password=secret"));
+            Require(result.status == 500 && verificationCalls == 0, "failed plugin request ran legacy verification");
+        }
     });
     cout << passed << " passed, " << failed << " failed\n";
     return failed == 0 ? 0 : 1;

@@ -1,6 +1,8 @@
 CXX = g++
 CFLAGS = -std=c++23 -O2 -Wall -Wextra -g
 CPPFLAGS += -I..
+include ../../../plugins/business.mk
+
 BIN_DIR ?= .
 TEST_PROGRAM := $(BIN_DIR)/moduleTest
 SMOKE_PROGRAM := $(BIN_DIR)/pluginSmoke
@@ -56,9 +58,9 @@ $(FIXTURE_DIR)/hostServices.so: hostservicesfixture.cpp ../hostservices_api.h ..
 	mkdir -p "$(FIXTURE_DIR)"
 	$(CXX) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -fvisibility=hidden "$<" -o "$@"
 
-$(FIXTURE_DIR)/business.so: ../../../plugins/business.cpp ../plugin_api.h Makefile
+$(FIXTURE_DIR)/business.so: $(BUSINESS_SOURCES) $(BUSINESS_HEADERS) $(BUSINESS_MAKEFILE) Makefile
 	mkdir -p "$(FIXTURE_DIR)"
-	$(CXX) $(CPPFLAGS) $(CFLAGS) -fPIC -shared -fvisibility=hidden "$<" -o "$@"
+	$(CXX) $(CPPFLAGS) $(CFLAGS) $(BUSINESS_SO_FLAGS) $(BUSINESS_SOURCES) -o "$@"
 
 $(FIXTURE_DIR)/noEntry.so: fixture.cpp ../plugin_api.h Makefile
 	mkdir -p "$(FIXTURE_DIR)"

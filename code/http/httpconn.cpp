@@ -137,8 +137,11 @@ bool HttpConn::process()
         response_.MakeResponse(writeBuff_, {}, {}, headOnly);
     } else {
         auto module = pluginManager_ ? pluginManager_->Snapshot() : nullptr;
-        const RequestHandler handler(UserService::Verify, std::move(module));
+        const RequestHandler handler(std::move(module));
         const auto result = handler.Handle(request_);
+        if (result.status == 400) {
+            keepAlive_ = false;
+        }
         if (result.kind == HandlerResult::Kind::Text) {
             response_.MakeTextResponse(writeBuff_, result.body, result.contentType, keepAlive_,
                                        result.status, result.headers, headOnly);

@@ -18,7 +18,6 @@ constexpr size_t maxBodySize = 64 * 1024;
 constexpr size_t maxHeaderCount = 64;
 constexpr size_t maxHeaderBytes = 16 * 1024;
 constexpr size_t maxContentTypeSize = 1024;
-constexpr size_t maxFilePathSize = 4096;
 
 struct ResponseBuffer {
     HandlerResult result;
@@ -139,7 +138,7 @@ int Append(void* user, const char* data, size_t size) noexcept {
 
 int SetFile(void* user, TinywebBytesView path) noexcept {
     return UpdateResponse(user, [path](ResponseBuffer& buffer) {
-        if (path.data == nullptr || path.size == 0 || path.size > maxFilePathSize ||
+        if (path.data == nullptr || path.size == 0 || path.size > TINYWEB_FILE_PATH_MAX ||
             !buffer.result.body.empty()) {
             return false;
         }

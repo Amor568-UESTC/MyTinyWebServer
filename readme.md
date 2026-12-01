@@ -28,7 +28,9 @@ MyTinyWebServer/
 │   ├── config/       配置结构、TOML Loader 与配置测试
 │   ├── buffer/       普通与 TLS I/O 缓冲
 │   ├── http/         HTTP 解析、响应和 HTTP/HTTPS 连接
-│   ├── handler/      路由、业务结果与登录注册服务
+│   ├── handler/      宿主请求分派、业务结果与内置模式
+│   ├── plugin/       共享接口、宿主服务与插件热更新
+│   ├── business/     编译进 .so 的页面、版本和登录注册业务
 │   ├── log/          日志与异步队列
 │   ├── pool/         线程池与数据库连接池
 │   ├── server/       epoll 与服务器事件分派
@@ -36,6 +38,7 @@ MyTinyWebServer/
 ├── config/
 │   └── server.example.toml
 ├── docs/             配置化路线与 HTTPS 已知问题
+├── plugins/          业务插件入口和版本化构建
 ├── rss/              静态网页、样式、图片与视频
 └── webbench-1.5/      压力测试工具
 ```
@@ -88,11 +91,11 @@ bin/server --config config/server.toml
 
 仓库的命名、注释、排版及测试目录约定见 [风格Skill参考](docs/skills/tinyweb-style/SKILL.md).
 
-HttpRequest 负责解析请求,RequestHandler 负责页面别名与业务分派,UserService 执行参数化 SQL.HandlerResult 交给 HttpResponse 生成文件或文本响应.`/api/version` 支持 GET 与 HEAD,启用插件后经 ABI v2 传递完整请求和响应.禁用插件时使用内置版本文本.服务器启动时仍会初始化数据库连接池.说明见 [handler 模块](code/handler/readme.md) 和 [plugin 模块](code/plugin/readme.md).
+启用插件后,RequestHandler 通过 ABI v2 将每个完整请求交给 `business.vN.so`.插件负责页面、版本、登录和注册,通过宿主日志与数据库服务执行操作.宿主负责响应编码和静态文件打开.禁用插件时使用内置业务,服务器启动仍会初始化数据库连接池. [业务模块](code/business/readme.md) [插件加载模块](code/plugin/readme.md)
 
-F01 已接通通用插件 HTTP 接口,F02 已提供带版本的宿主日志与数据库服务.下一步迁移页面路由和登录注册.模块边界和各 feature 的验收顺序见 [业务模块与完整业务热更新计划](docs/business-module-plan.md).
+F01 已接通通用插件 HTTP 接口,F02 已提供宿主日志与数据库服务,F03 已迁入现有页面和账号业务.下一阶段 F04 扩展插件内 API 路由与 JSON 响应. [业务模块与完整业务热更新计划](docs/business-module-plan.md)
 
-升级至 ABI v2 时,从当前源码选择新的版本标签构建,例如 `make -C plugins VERSION=v3`.在本机 `config/server.toml` 中配置新文件.
+首次部署 F03 时,用 `make` 构建宿主,再选择新的版本标签构建插件,例如 `make -C plugins VERSION=v3`.在本机 `config/server.toml` 中配置新文件.
 
 ```toml
 [plugin]
@@ -100,7 +103,7 @@ enabled = true
 path = "../plugins/business.v3.so"
 ```
 
-相对路径以 TOML 文件所在目录为基准.ABI v2 需要配套构建宿主并重启一次.之后可用 `make -C plugins VERSION=v4` 发布同 ABI 新版本,修改 plugin.path 并向该进程发送 SIGHUP.每次请求取得模块快照,旧请求继续使用原版本,已有 keep-alive 连接的下一请求也会取得新版.插件加载失败保留当前版本,单次插件调用失败返回 HTTP 500.静态资源与登录注册沿用原业务层.操作步骤见 [热更新指南](docs/plugin-hot-reload-guide.md).
+相对路径以 TOML 文件所在目录为基准.首次使用全业务插件需要配套重启一次,早期 ABI v2 的版本演示插件只提供版本接口.之后可用 `make -C plugins VERSION=v4` 发布新版,修改 plugin.path 并向该进程发送 SIGHUP.在途请求使用原快照,已有 keep-alive 连接的下一请求取得新版.插件加载失败保留当前版本,单次插件调用失败返回 HTTP 500. [热更新指南](docs/plugin-hot-reload-guide.md)
 
 配置读取回归不依赖数据库服务和真实证书：
 
@@ -130,12 +133,13 @@ make sql-test
 | `code/http/test/` | `sslcontextTest` | `make http-test` |
 | `code/handler/test/` | `requesthandlerTest` / `userserviceTest` | `make handler-test` |
 | `code/plugin/test/` | `moduleTest` / `pluginmanagerTest` / `pluginSmoke` / `hostservicesTest` | `make plugin-test` |
+| `code/business/test/` | `businessTest` | `make business-test` |
 | `code/log/test/` | `logTest` | `make log-test` |
 | `code/server/test/` | `serverStartupTest` / `reloadsignalTest` | `make server-test` |
 
 可以进入任意上述目录,用 `make` 编译、`make test` 编译并运行、`make clean` 清理该 Makefile 生成的程序.原有 ThreadPoolV2 和 HTTPS 实验测试继续保留原来的单独编译方式,具体见各 test 目录的说明.
 
-七个根目录入口共 311 项检查,包括配置 71、连接池 15、文件与文本响应 18、请求解析 24、连接处理链 24、业务路由 27、用户服务 14、TLS 上下文及握手 10、日志 8、启动及运行场景 23、信号 5、插件模块 36、管理器与重载线程 14、宿主服务 22.插件入口还运行独立加载示例.TLS 测试通过内存 BIO 握手,信号测试使用真实 SIGHUP/signalfd/epoll,数据库和监听使用模拟依赖.
+八个根目录入口共 328 项检查,包括配置 71、连接池 15、HTTP/HTTPS 79、宿主分派与内置用户服务 42、日志 8、启动与信号 28、插件加载与宿主服务 72、业务插件 13.插件入口还运行独立加载示例.TLS 测试通过内存 BIO 握手,信号测试使用真实 SIGHUP/signalfd/epoll.这些命令通过模拟依赖验证数据库调用和监听.
 
 本机 `config/server.toml`、`.env`、证书、私钥和构建产物已由 `.gitignore` 忽略。`.vscode` 只共享 C++ 提示配置和文件类型关联，其他本地配置忽略。
 

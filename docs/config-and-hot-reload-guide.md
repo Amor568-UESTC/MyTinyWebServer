@@ -2,6 +2,8 @@
 
 首次记录：2026-10-20。最近同步：2026-11-01。本文同时记录当前实现和后续实施路线，尚未实现的部分在各阶段单独标明。
 
+各阶段保留当时的设计与实现记录.当前 F03 的全业务插件构建与重载流程见 [热更新指南](plugin-hot-reload-guide.md).
+
 | 阶段 | 当前状态 |
 | --- | --- |
 | 一：配置结构 | 已接入，`WebServer` 持有 `const ServerConfig`，替代位置参数和重复配置成员 |
@@ -431,11 +433,10 @@ const TinywebPluginApi* tinyweb_plugin_get_api(void);
 
 加载过程使用 RAII 覆盖失败路径。模块析构先调用 `destroy()`，再调用 `dlclose()`，不能卸载后再跳转到插件的销毁函数。
 
-实现文件准备好后，插件构建命令示意如下；`v1` 文件只在尚未加载时创建：
+在当前仓库中,选择未使用的版本标签构建匹配的业务插件.
 
 ```bash
-g++ -std=c++23 -O2 -fPIC -shared -fvisibility=hidden \
-  -Icode/plugin plugins/business.cpp -o plugins/business.v1.so
+make -C plugins VERSION=v3
 ```
 
 主程序链接增加 `-ldl`，并把新的配置、业务层、插件管理源码加入构建列表。插件源码不应同时编入主程序。隐藏默认符号时，共享头中的入口导出声明也要用于插件的函数定义。

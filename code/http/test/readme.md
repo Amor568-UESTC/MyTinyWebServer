@@ -19,9 +19,9 @@ make test
 
 ## 请求解析与连接处理链
 
-httprequestTest 包含 24 项检查,不链接 MySQL 库,证明解析器已独立于数据库业务.覆盖 GET/POST 每个分段位置、连续请求、消息长度、非法头、表单解码和原始正文保留.解析 POST /login 不会执行验证或选择欢迎页.
+httprequestTest 包含 24 项检查,不链接 MySQL 库.覆盖 GET/POST 每个分段位置、连续请求、消息长度、非法头,以及原始正文保留.表单解码在 `make business-test` 中验证.
 
-httpconnProcessTest 包含 24 项检查,在内存中驱动 HttpConn::process() 并加载真实共享库.覆盖完整请求与二进制正文、重复响应头、文件选择、HEAD、无正文状态、部分结果丢弃、资源目录约束以及同一 keep-alive 连接的版本切换.HTTPS 用例复用请求处理链,握手由独立 TLS 测试覆盖.
+httpconnProcessTest 包含 27 项检查,在内存中驱动 HttpConn::process() 并加载真实共享库.覆盖完整请求与二进制正文、重复响应头、文件选择、HEAD、无正文状态、部分结果丢弃、资源目录约束和插件表单错误.同一 keep-alive 连接可切换版本及页面路由.HTTPS 用例复用请求处理链,握手由独立 TLS 测试覆盖.
 
 ## TLS 上下文与客户端证书验证
 

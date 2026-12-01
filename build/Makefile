@@ -10,7 +10,7 @@ SOURCES := $(wildcard ../code/buffer/*.cpp ../code/pool/*.cpp ../code/log/*.cpp 
 	../code/http/*.cpp ../code/timer/*.cpp ../code/server/*.cpp \
 	../code/config/*.cpp ../code/handler/*.cpp ../code/plugin/*.cpp ../code/main.cpp)
 
-.PHONY: all clean config-test sql-test http-test log-test server-test handler-test plugin-test
+.PHONY: all clean config-test sql-test http-test log-test server-test handler-test plugin-test business-test
 
 all: $(SOURCES)
 	mkdir -p "$(BIN_DIR)"
@@ -43,6 +43,9 @@ handler-test:
 plugin-test:
 	$(MAKE) -C ../code/plugin/test test
 
+business-test:
+	$(MAKE) -C ../code/business/test test
+
 clean:
 	$(MAKE) -C ../code/config/test clean
 	$(MAKE) -C ../code/pool/test clean
@@ -51,5 +54,6 @@ clean:
 	$(MAKE) -C ../code/server/test clean
 	$(MAKE) -C ../code/handler/test clean
 	$(MAKE) -C ../code/plugin/test clean
+	$(MAKE) -C ../code/business/test clean
 	rm -rf "$(BIN_DIR)"
 	rm -rf ../log

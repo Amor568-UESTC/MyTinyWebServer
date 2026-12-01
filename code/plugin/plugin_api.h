@@ -9,6 +9,8 @@
 //宿主服务入口独立版本,具体服务按各自版本查询
 #define TINYWEB_HOST_API_VERSION 1u
 
+#define TINYWEB_FILE_PATH_MAX 4096u
+
 enum {
     TINYWEB_OK = 0,
     TINYWEB_ERROR = -1,
@@ -59,7 +61,7 @@ typedef struct {
     int (*addHeader)(void* user, TinywebBytesView name, TinywebBytesView value);
     //将正文内容复制到宿主缓冲区
     int (*append)(void* user, const char* data, size_t size);
-    //选择资源目录内的逻辑路径,与非空append互斥
+    //选择资源目录内的逻辑路径,长度上限为TINYWEB_FILE_PATH_MAX,与非空append互斥
     int (*setFile)(void* user, TinywebBytesView path);
 } TinywebResponseWriter;
 

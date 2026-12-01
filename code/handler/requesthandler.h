@@ -12,11 +12,13 @@ class RequestHandler {
 public:
     using UserVerifier = bool (*)(const std::string&, const std::string&, bool);
 
-    explicit RequestHandler(UserVerifier verifier = UserService::Verify,
-                            std::shared_ptr<Module> module = nullptr);
+    explicit RequestHandler(std::shared_ptr<Module> module = nullptr,
+                            UserVerifier verifier = UserService::Verify);
     HandlerResult Handle(const HttpRequest& request) const;
 
 private:
+    HandlerResult HandleWithoutPlugin_(const HttpRequest& request) const;
+
     UserVerifier verifier_;
     std::shared_ptr<Module> module_;
 };

@@ -1,6 +1,6 @@
 # HTTP / HTTPS 模块说明
 
-更新日期：2026-10-27。以下按当前源码说明；修复状态及未完成项见 [HTTPS 已知问题](../../docs/https-known-issues.md)，测试方式见 [测试说明](test/readme.md)。
+更新日期：2026-12-01。以下按当前源码说明。 [HTTPS 已知问题](../../docs/https-known-issues.md) [测试说明](test/readme.md)
 
 ## 请求解析：HttpRequest
 
@@ -33,8 +33,7 @@ a=1
 - `ParseHeader_()` 校验字段名和字段值，头字段名统一转为小写。先检查全部字符，再保存一次字段。
 - `FinishHeadrs_()` 在空行处校验消息定界：拒绝当前未支持的 Transfer-Encoding，用 `from_chars` 完整解析非负 Content-Length，拒绝重复或非法长度；缺失长度时请求体长度为 0。
 - BODY 状态等待完整的 `contentLength_` 字节，消费当前请求体，不吞掉下一请求的数据。
-- `IsFormUrlencoded()` 识别表单类型及媒体类型参数.POST 表单由 `ParseFromUrlencoded_()` 解码到 post_,原始 body_ 保持不变.解析器不依赖 MySQL 头文件或客户端库,不执行数据库访问或登录注册.
-- 表单按 & 分隔,按第一个 = 区分键值,+ 解码为空格,%HH 解码为字节,重复键保留最后一个值.不完整或非法的百分号编码返回 BadRequest,不记录含密码的请求正文或表单值.
+- `body()` 保留原始字节.表单类型识别和解码由业务层调用 `formurlencoded.h/.cpp` 完成.请求解析时只记录正文长度.
 - `Init()` 清空请求数据并回到 REQUEST_LINE。分段接收时不能每次调用它，否则会丢失前一段的解析状态。
 
 `IsKeepAlive()` 当前要求 HTTP/1.1 且 Connection 中有完整的 `keep-alive` 选项，同时没有 `close`。选项按逗号拆分、去除两端空格/制表符并忽略大小写；当前实现并不默认保持所有 HTTP/1.1 连接。
@@ -87,8 +86,8 @@ a=1
 
 1. 仅在上一请求已完成后重置请求解析器。
 2. 调用 `parse()`；NeedMore 时返回 false，暂不构造响应。
-3. Complete 时调用 RequestHandler,根据 HandlerResult 选择文件或文本响应;BadRequest 时准备 400 响应,不调用业务层.
-4. 结合请求的 Keep-Alive 选项、读方向关闭状态和缓冲中的后续数据决定 `keepAlive_`。
+3. Complete 时按本次插件快照调用 RequestHandler,根据 HandlerResult 选择文件或文本响应.BadRequest 由宿主生成 400 响应.
+4. 结合请求的 Keep-Alive 选项、读方向关闭状态和缓冲中的后续数据决定 `keepAlive_`.业务返回 400 时也在发送后关闭连接.
 5. 构造响应，并让 iovec 指向响应缓冲区和可用的文件映射。
 
 `write()` 使用 `writev`，成功后推进对应 iovec 和缓冲区位置。返回正数仍可能有数据未发完，上层必须检查 `ToWriteBytes()`。`Close()` 释放当前映射并关闭 fd。

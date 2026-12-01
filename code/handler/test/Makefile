@@ -4,10 +4,10 @@ BIN_DIR ?= .
 TEST_PROGRAM := $(BIN_DIR)/requesthandlerTest
 SERVICE_TEST_PROGRAM := $(BIN_DIR)/userserviceTest
 SOURCES := requesthandlerTest.cpp ../requesthandler.cpp ../../http/httprequest.cpp \
-	../../buffer/buffer.cpp ../../log/log.cpp ../../plugin/module.cpp ../../plugin/hostservices.cpp \
+	../../http/formurlencoded.cpp ../../buffer/buffer.cpp ../../log/log.cpp ../../plugin/module.cpp ../../plugin/hostservices.cpp \
 	../../pool/sqlconnpool.cpp
 HEADERS := $(wildcard ../*.h ../../http/httprequest.h ../../http/httpmessage.h ../../buffer/*.h \
-	../../log/*.h ../../log/*.hpp ../../plugin/*.h ../../pool/*.h)
+	../../http/formurlencoded.h ../../log/*.h ../../log/*.hpp ../../plugin/*.h ../../pool/*.h)
 PLUGIN_FIXTURE_DIR := $(BIN_DIR)/plugin-fixtures
 PLUGIN_LIBRARIES := $(PLUGIN_FIXTURE_DIR)/versionTwo.so $(PLUGIN_FIXTURE_DIR)/handleFailure.so
 WRAPS := mysql_server_init mysql_init mysql_real_connect mysql_close mysql_thread_init mysql_thread_end \

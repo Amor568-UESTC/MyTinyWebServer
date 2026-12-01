@@ -2,7 +2,7 @@
 
 最近同步于2026-12-01.
 
-本模块通过 ABI v2 接收 /api/version 的 HTTP 请求,支持 SIGHUP 触发运行时版本切换.升级时同步编译宿主和新插件并重启一次.操作步骤见 [热更新指南](../../docs/plugin-hot-reload-guide.md).
+启用插件后,本模块通过 ABI v2 收集所有完整 HTTP 请求的业务响应,支持 SIGHUP 触发版本切换.部署 F03 时同步构建宿主和业务插件并重启一次. [热更新指南](../../docs/plugin-hot-reload-guide.md)
 
 在本地 config/server.toml 中配置:
 
@@ -12,9 +12,9 @@ enabled = true
 path = "../plugins/business.v3.so"
 ```
 
-相对路径以 TOML 文件所在目录为基准.默认禁用,禁用时保留主程序内置版本文本;启用后在创建监听和工作线程之前加载,失败返回非零退出码.连接持有 PluginManager,每次请求取得当前模块快照,HTTP 和 HTTPS 使用同一业务分派路径.
+相对路径以 TOML 文件所在目录为基准.默认禁用,禁用时使用宿主内置路由.启用后在创建监听和工作线程之前加载,失败返回非零退出码.连接持有 PluginManager,每次请求取得当前模块快照,HTTP 和 HTTPS 使用同一业务分派路径.
 
-主程序匹配 /api/version 后把请求交给插件.当前 business.cpp 支持 GET 和 HEAD,其他方法返回 405 和 Allow.插件执行失败时宿主记录原因并返回通用 HTTP 500.页面文件和登录注册由宿主业务层处理.
+F03 插件处理页面文件选择、版本和登录注册.Plugins 的 `business.cpp` 负责 C ABI 适配,业务规则位于 `code/business`.插件调用失败时宿主记录原因并返回通用 HTTP 500. [业务插件](../business/readme.md)
 
 | 文件 | 职责 |
 | --- | --- |
@@ -24,7 +24,8 @@ path = "../plugins/business.v3.so"
 | `module.h/.cpp` | 库句柄、函数表和插件实例的 RAII 管理 |
 | `pluginmanager.h/.cpp` | 当前版本发布、请求快照和串行重载 |
 | `pluginreloader.h/.cpp` | 独立重载线程、任务合并和退出等待 |
-| `../../plugins/business.cpp` | 当前返回版本文本的插件实现,单独编译 |
+| `../../plugins/business.cpp` | C ABI 入口,实例生命周期与响应写入 |
+| `../business/` | 编译进业务插件的页面、版本及登录注册模块 |
 | `test/` | 独立加载程序、真实共享库和失败桩库回归 |
 
 ## 加载与调用
@@ -57,7 +58,7 @@ dlclose 释放一次加载引用,不保证所有共享库立即从地址空间�
 
 ## 宿主服务
 
-插件通过 `hostservices_api.h` 中的名字和版本查询服务.在 `create()` 中查找并校验函数表的 `apiVersion` 和 `structSize`,再把只读指针保存在插件实例中.服务表覆盖实例生命周期.`TinywebPluginApi` 仍为 ABI v2,使用新服务的插件需要在提供对应版本的宿主上运行.
+插件通过 `hostservices_api.h` 中的名字和版本查询服务.在 `create()` 中查找并校验日志与数据库函数表的 `apiVersion` 和 `structSize`,再把只读指针保存在插件实例中.服务表覆盖实例生命周期.`TinywebPluginApi` 继续使用 ABI v2.部署时使用 F03 编译出的业务插件,早期 ABI v2 插件只提供版本接口.
 
 | 服务 | 版本 | 功能 |
 | --- | --- | --- |
@@ -87,8 +88,7 @@ dlclose 释放一次加载引用,不保证所有共享库立即从地址空间�
 在项目根目录首次构建一个尚未加载的版本:
 
 ```bash
-g++ -std=c++23 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden \
-    -Icode/plugin -DTINYWEB_BUSINESS_VERSION='"v3"' plugins/business.cpp -o plugins/business.v3.so
+make -C plugins VERSION=v3
 ```
 
 | 选项 | 含义 |
@@ -101,13 +101,13 @@ g++ -std=c++23 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden \
 | `-fPIC` | 生成适用于共享库的位置无关代码 |
 | `-shared` | 链接为共享库 |
 | `-fvisibility=hidden` | 默认隐藏符号,按声明显式导出入口 |
-| `-Icode/plugin` | 将该目录加入头文件查找路径 |
-| `-o plugins/business.v3.so` | 指定输出文件 |
+| `-fno-gnu-unique` | 避免 GCC 的 GNU unique 符号阻止本插件按引用释放 |
+| `-DTINYWEB_BUSINESS_VERSION` | 将 VERSION 写入版本响应 |
 
-对应文档:[语言标准](https://gcc.gnu.org/onlinedocs/gcc/C-Dialect-Options.html)、[优化](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)、[警告](https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html)、[代码生成](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html)、[链接](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html)、[头文件目录](https://gcc.gnu.org/onlinedocs/gcc/Directory-Options.html).
+构建源码清单位于 `plugins/business.mk`,由发布和测试构建共用. [语言标准](https://gcc.gnu.org/onlinedocs/gcc/C-Dialect-Options.html) [代码生成](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html) [链接](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html)
 
 加载程序额外链接 `-ldl`,使用 dlopen/dlsym/dlclose.测试中的 `-pthread` 用于并发调用验证,`-g` 保留调试信息.后续修改插件时生成新的版本文件,不直接编译覆盖仍被加载的 `.so`.
 
 ## 验证
 
-根目录执行 `make plugin-test`,或进入 [test/](test/readme.md) 执行 `make test`.当前包含 36 项模块回归、14 项管理器及重载线程检查,并运行独立加载程序.请求响应链路由 `make http-test` 中的实际共享库测试覆盖.
+根目录执行 `make plugin-test`,或在 test/ 执行 `make test`.当前包含 36 项模块回归、14 项管理器及重载线程检查、22 项宿主服务回归和独立加载程序.真实共享库的请求响应链路由 `make http-test` 和 `make business-test` 覆盖. [测试说明](test/readme.md)

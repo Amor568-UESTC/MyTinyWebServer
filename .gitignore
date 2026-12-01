@@ -62,6 +62,7 @@
 /code/plugin/test/pluginSmoke
 /code/plugin/test/pluginmanagerTest
 /code/plugin/test/hostservicesTest
+/code/business/test/businessTest
 /code/server/test/reloadsignalTest
 /code/plugin/test/fixtures/
 /webbench-1.5/webbench
